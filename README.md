@@ -98,4 +98,22 @@ android/
   build.sh                         بناء APK كامل بدون Gradle
 MontageAI.apk                      التطبيق الجاهز للتثبيت
 montage-ai.html                    نفس التطبيق للمتصفح (ملف واحد)
+scripts/release.sh                 رفع إصدار جديد (Commit + Tag + APK + Release)
+.github/workflows/release.yml      بناء ونشر الريليز تلقائياً عند Push لـ v*
 ```
+
+## GitHub والتحديثات
+
+- المستودع: https://github.com/adoneeee/montage-ai
+- الإصدار الحالي: **v1.0.0** — تحميل الـ APK من [Releases](https://github.com/adoneeee/montage-ai/releases/tag/v1.0.0).
+- **قاعدة العمل:** كل تعديل على المشروع يُرفع إلى GitHub، وعند كل إصدار جديد يُبنى `MontageAI.apk` ويُنشر كـ Release يحمل نفس رقم الإصدار.
+- لإصدار تحديث محلياً:
+  ```bash
+  ./scripts/release.sh 1.0.1 "وصف التحديث"
+  ```
+  أو ارفع Tag يبدأ بـ `v` (مثل `v1.0.1`) وسيتولى `.github/workflows/release.yml` البناء والنشر تلقائياً.
+- للحفاظ على نفس توقيع الـ APK في الريليزات القادمة، أضف في إعدادات المستودع → Secrets and variables → Actions سراً باسم `KEYSTORE_BASE64` قيمته:
+  ```bash
+  base64 -w0 android/keystore/montage-release.keystore
+  ```
+  بدونه سيولّد سيرفر Actions مفتاح توقيع جديداً، وسيحتاج المستخدمون لإزالة التطبيق القديم قبل تثبيت التحديث.
