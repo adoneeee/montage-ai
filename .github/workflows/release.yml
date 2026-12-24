@@ -40,7 +40,10 @@ jobs:
           curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/cmdline.zip"
           unzip -q "$RUNNER_TEMP/cmdline.zip" -d "$SDK/cmdline-tools"
           mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          test -f "$SDK/platforms/android-34/android.jar"
+          test -x "$SDK/build-tools/34.0.0/aapt2"
           echo "ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$SDK/build-tools/34.0.0" >> "$GITHUB_ENV"
           echo "PLATFORM_JAR=$SDK/platforms/android-34/android.jar" >> "$GITHUB_ENV"
