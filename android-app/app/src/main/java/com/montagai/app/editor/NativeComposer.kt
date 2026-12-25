@@ -221,7 +221,7 @@ class NativeComposer(private val context: Context) {
         SpeedParameters(object : SpeedProvider {
             override fun getSpeed(timeUs: Long): Float = speed
             override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = Long.MAX_VALUE
-        }, false)
+        }, true)
 
     private val audioProbeCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
@@ -255,12 +255,12 @@ class NativeComposer(private val context: Context) {
     ) : BaseAudioProcessor() {
         private var positionFrames = 0L
 
+        private var processable = true
+
         override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
-                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
-            ) {
-                throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
-            }
+            // PCM 16-bit / float are the formats decoders emit; anything else passes through untouched.
+            processable = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+                inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
             return inputAudioFormat
         }
 
@@ -270,7 +270,7 @@ class NativeComposer(private val context: Context) {
             val bytesPerFrame = inputAudioFormat.bytesPerFrame
             val frames = inputBuffer.remaining() / bytesPerFrame
             val out = replaceOutputBuffer(inputBuffer.remaining())
-            if (!isActive() || frames == 0) {
+            if (!isActive() || !processable || frames == 0) {
                 out.put(inputBuffer)
                 inputBuffer.clear()
                 out.flip()

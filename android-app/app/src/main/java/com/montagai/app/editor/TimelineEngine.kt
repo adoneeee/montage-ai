@@ -209,6 +209,32 @@ object TimelineEngine {
         return clip.copy(startMs = max(0L, newStartMs), trackIndex = newTrack ?: clip.trackIndex)
     }
 
+    /**
+     * Clamps a drag-move so visual/audio clips never overlap on the same track
+     * (the composition builder plays one track sequentially, so overlaps would shift clips).
+     * Text, sticker and shape overlays may overlap freely.
+     */
+    fun freeStartFor(project: EditorProject, clip: TimelineClip, desiredMs: Long): Long {
+        var start = desiredMs.coerceAtLeast(0L)
+        if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER || clip.type == ClipType.SHAPE) return start
+        val others = project.clips
+            .filter {
+                it.id != clip.id && it.trackIndex == clip.trackIndex &&
+                    it.type != ClipType.TEXT && it.type != ClipType.STICKER && it.type != ClipType.SHAPE
+            }
+            .sortedBy { it.startMs }
+        if (others.isEmpty()) return start
+        val prev = others.lastOrNull { it.startMs <= start && it.startMs + it.durationMs > start }
+        if (prev != null) start = prev.startMs + prev.durationMs
+        val next = others.firstOrNull { it.startMs >= start && start + clip.durationMs > it.startMs }
+        if (next != null) {
+            val beforeEnd = others.filter { it.startMs + it.durationMs <= start }.maxOfOrNull { it.startMs + it.durationMs } ?: 0L
+            val candidate = next.startMs - clip.durationMs
+            start = if (candidate >= beforeEnd) candidate else next.startMs + next.durationMs
+        }
+        return start
+    }
+
     fun beatCut(project: EditorProject, clipId: String, bpm: Int = 120): List<TimelineClip> {
         val clip = project.clips.firstOrNull { it.id == clipId } ?: return emptyList()
         val beatMs = (60_000.0 / bpm.coerceIn(40, 240)).roundToLong()

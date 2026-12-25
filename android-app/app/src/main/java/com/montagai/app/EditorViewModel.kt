@@ -236,8 +236,10 @@ class EditorViewModel(
     }
 
     fun moveClipUi(clipId: String, newStartMs: Long) {
+        val clip = _project.value.clips.firstOrNull { it.id == clipId } ?: return
+        val start = TimelineEngine.freeStartFor(_project.value, clip, newStartMs)
         mutate { p ->
-            p.copy(clips = p.clips.map { if (it.id == clipId) it.copy(startMs = newStartMs.coerceAtLeast(0L)) else it })
+            p.copy(clips = p.clips.map { if (it.id == clipId) it.copy(startMs = start) else it })
         }
         preview.setComposition(_project.value, _exportSettings.value)
     }
