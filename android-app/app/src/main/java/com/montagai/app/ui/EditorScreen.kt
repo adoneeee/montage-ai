@@ -169,18 +169,18 @@ fun EditorScreen(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            // WYSIWYG native preview (no HTML, no WebView)
+            // WYSIWYG native preview (no HTML, no WebView) — takes the biggest share of the screen
+            // above the timeline, with the video letterboxed at the project's real aspect ratio.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp)
+                    .weight(0.46f)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 val ratio = out.width.toFloat() / out.height
                 Box(
                     modifier = Modifier
-                        .height(142.dp)
                         .aspectRatio(ratio)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF050507)),
@@ -202,7 +202,7 @@ fun EditorScreen(
                                         }
 
                                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                            vm.preview.detachSurface()
+                                            vm.preview.detachSurface(holder.surface)
                                         }
                                     })
                                 }
@@ -219,7 +219,7 @@ fun EditorScreen(
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Text(
-                            "تعذّر تجهيز المعاينة: $err",
+                            err,
                             color = Rose400,
                             fontSize = 10.sp,
                             maxLines = 3,
@@ -278,7 +278,7 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        "${selected!!.type.name} · ${formatTime(selected!!.durationMs)}",
+                        "${clipTypeLabel(selected!!.type)} · ${formatTime(selected!!.durationMs)}",
                         color = TextSecondary,
                         fontSize = 10.sp,
                         maxLines = 1,
@@ -302,14 +302,20 @@ fun EditorScreen(
                 onSelect = { vm.selectClip(it) },
                 onTrim = { id, edge, newTime -> vm.trimClipUi(id, edge, newTime) },
                 onMove = { id, newStart -> vm.moveClipUi(id, newStart) },
+                onAdd = { tab = 0 },
             )
 
             // Bottom workspace: tabs and all add/edit controls live INSIDE the panel
-            Column(Modifier.weight(1f).fillMaxWidth().background(Ink800)) {
-                val tabs = listOf("وسائط", "نصوص", "تأثيرات", "قوالب", "مساعد", "تصدير")
+            Column(Modifier.weight(0.54f).fillMaxWidth().background(Ink800)) {
+                val tabs = listOf("وسائط", "نصوص", "رسم", "تأثيرات", "قوالب", "AI", "تصدير")
                 TabRow(selectedTabIndex = tab, containerColor = Ink800, contentColor = Violet400) {
                     tabs.forEachIndexed { index, title ->
-                        Tab(selected = tab == index, onClick = { tab = index; showInspector = false }, text = { Text(title, fontSize = 12.sp) })
+                        Tab(
+                            selected = tab == index,
+                            onClick = { tab = index; showInspector = false },
+                            text = { Text(title, fontSize = 10.sp, maxLines = 1, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal) },
+                            unselectedContentColor = TextSecondary,
+                        )
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -325,17 +331,41 @@ fun EditorScreen(
                             onAddSticker = { vm.addStickerUi(it) },
                             onAddShape = { kind, color -> vm.addShapeUi(kind, color) },
                         )
-                        2 -> EffectsTab(
+                        2 -> {
+                            val visualAtPlayhead = project.clips
+                                .filter {
+                                    (it.type == ClipType.VIDEO || it.type == ClipType.IMAGE) &&
+                                        position >= it.startMs && position <= it.startMs + it.durationMs
+                                }
+                                .firstOrNull()
+                                ?: project.clips
+                                    .filter { it.type == ClipType.VIDEO || it.type == ClipType.IMAGE }
+                                    .minByOrNull { kotlin.math.abs(it.startMs - position) }
+                            val drawAsset = visualAtPlayhead?.let { c -> project.media.firstOrNull { it.id == c.mediaId } }
+                            val sourceTime = visualAtPlayhead?.let { c ->
+                                c.sourceStartMs + ((position - c.startMs).coerceAtLeast(0L) * c.speed).toLong()
+                            } ?: 0L
+                            val drawDuration = visualAtPlayhead
+                                ?.let { (it.startMs + it.durationMs - position).coerceIn(300L, 3000L) }
+                                ?: 3000L
+                            DrawTab(
+                                aspectRatio = out.width.toFloat() / out.height.coerceAtLeast(1),
+                                backdropPath = drawAsset?.filePath,
+                                backdropTimeMs = sourceTime,
+                                onCommit = { json -> vm.addDrawUi(json, position, drawDuration) },
+                            )
+                        }
+                        3 -> EffectsTab(
                             selected = selected,
                             onUpdate = { patch -> selected?.let { c -> vm.updateClip(c.id) { patch(c) } } },
                             onApplyAll = { vm.applyFilterToAll(it) },
                         )
-                        3 -> TemplatesTab(
+                        4 -> TemplatesTab(
                             currentAspect = project.aspect,
                             onAspect = { vm.updateProjectSettings { p -> p.copy(aspect = it) } },
                             onTemplate = { vm.applyTemplateUi(it) },
                         )
-                        4 -> AiChatPanel(
+                        5 -> AiChatPanel(
                             messages = chat,
                             busy = aiBusy,
                             status = aiStatus,
@@ -344,7 +374,7 @@ fun EditorScreen(
                             onClear = { vm.clearChat() },
                             onSettings = onOpenSettings,
                         )
-                        5 -> ExportTab(
+                        6 -> ExportTab(
                             exportSettings = exportSettings,
                             exportState = exportState,
                             onUpdate = { vm.updateExportSettings { it } },
@@ -410,6 +440,16 @@ fun EditorScreen(
             dismissButton = { TextButton(onClick = { showRename = false }) { Text("إلغاء") } },
         )
     }
+}
+
+internal fun clipTypeLabel(type: ClipType): String = when (type) {
+    ClipType.VIDEO -> "فيديو"
+    ClipType.IMAGE -> "صورة"
+    ClipType.AUDIO -> "صوت"
+    ClipType.TEXT -> "نص"
+    ClipType.STICKER -> "ملصق"
+    ClipType.SHAPE -> "شكل"
+    ClipType.DRAW -> "رسم"
 }
 
 @Composable
@@ -648,14 +688,8 @@ private fun EffectSlider(label: String, value: Float, from: Float, to: Float, on
 @Composable
 private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> Unit, onTemplate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { SectionTitle("نسبة العرض") }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(AspectRatio.entries) { a ->
-                    FilterChip(selected = currentAspect == a, onClick = { onAspect(a) }, label = { Text(a.label) })
-                }
-            }
-        }
+        item { SectionTitle("نسبة العرض (Ratio)") }
+        item { RatioPicker(currentAspect, onAspect) }
         item { SectionTitle("قوالب جاهزة") }
         item {
             val templates = listOf(
@@ -680,6 +714,61 @@ private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> 
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** CapCut-style ratio picker: icon tiles with a white selection frame and labels underneath. */
+@Composable
+private fun RatioPicker(current: AspectRatio, onPick: (AspectRatio) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+        items(AspectRatio.pickerOrder) { a ->
+            val selected = current == a
+            Column(
+                Modifier
+                    .width(62.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onPick(a) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(66.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) Color(0xFF2A2C3A) else Ink700)
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) Color.White else Color(0xFF343850),
+                            shape = RoundedCornerShape(14.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (a == AspectRatio.ORIGINAL) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("⤢", color = if (selected) Color.White else TextSecondary, fontSize = 22.sp)
+                            Text("أصلي", color = if (selected) Color.White else TextSecondary, fontSize = 8.sp)
+                        }
+                    } else {
+                        val ratio = a.width.toFloat() / a.height.coerceAtLeast(1)
+                        Box(
+                            Modifier
+                                .height(if (ratio >= 1f) 24.dp else 38.dp)
+                                .aspectRatio(ratio)
+                                .clip(RoundedCornerShape(4.dp))
+                                .border(1.5.dp, if (selected) Color.White else TextSecondary, RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    a.label,
+                    color = if (selected) Color.White else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                )
             }
         }
     }

@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.montagai.app.editor.DrawRenderer
 import com.montagai.app.editor.TimelineEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -200,6 +201,29 @@ class ProjectRepository(
             animIn = "slide_right",
             animOut = "fade",
             animMs = 600L,
+        )
+        // A freehand neon underline drawn over the first scene, so the Draw tool is visible in the demo.
+        clips += TimelineClip(
+            id = UUID.randomUUID().toString(),
+            projectId = projectId,
+            type = ClipType.DRAW,
+            trackIndex = TimelineEngine.TRACK_TEXT,
+            startMs = 900L,
+            durationMs = 3000L,
+            text = "رسم",
+            drawJson = DrawRenderer.encode(
+                listOf(
+                    DrawStroke(
+                        points = listOf(0.20f, 0.615f, 0.32f, 0.655f, 0.44f, 0.615f, 0.56f, 0.655f, 0.68f, 0.615f, 0.80f, 0.645f),
+                        color = 0xFFFFCC00L,
+                        width = 0.014f,
+                        style = "neon",
+                    ),
+                ),
+            ),
+            animIn = "fade",
+            animOut = "fade",
+            animMs = 300L,
         )
         EditorProject(
             id = projectId,

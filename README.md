@@ -3,7 +3,7 @@
 **مشروع أندرويد أصلي حقيقي** بلغة Kotlin + Jetpack Compose + Media3 + Room، مع مساعد ذكاء اصطناعي ينفّذ أوامر التحرير محلياً عبر Function Calling. لا يوجد WebView ولا HTML داخل التطبيق.
 
 - **المعرّف (مجلد البيانات):** `com.montagai.app`
-- **الإصدار الحالي:** `2.2.1` (versionCode 5) · أندرويد 7.0+ (minSdk 24، targetSdk 36)
+- **الإصدار الحالي:** `2.3.0` (versionCode 6) · أندرويد 7.0+ (minSdk 24، targetSdk 36)
 - **التحميل:** [MontageAI.apk](https://github.com/adoneeee/montage-ai/releases/latest) أو من مجلد Releases في المستودع.
 
 ## المزايا الأساسية
@@ -43,9 +43,9 @@ android-app/
   app/src/main/java/com/montagai/app/
     MainActivity.kt, MontageApplication.kt, EditorViewModel.kt
     data/     EditorModels · ProjectDatabase (Room) · ProjectRepository · SecureSettings
-    editor/   TimelineEngine · NativeComposer · NativeExporter · PreviewController
+    editor/   TimelineEngine · NativeComposer · NativeExporter · PreviewController · DrawRenderer
     ai/       AiAssistant (Function Calling + تنفيذ الأدوات الأصلية)
-    ui/       HomeScreen · EditorScreen · TimelineView · InspectorPanel · AiChatPanel ·
+    ui/       HomeScreen · EditorScreen · TimelineView · InspectorPanel · DrawUi · AiChatPanel ·
               SettingsScreen · Components · theme/Theme
 legacy (v1.0.0):
   index.html, src/, android/, montage-ai.html   نسخة WebView القديمة (محتفظ بها للمرجعية)
@@ -62,6 +62,7 @@ scripts/release.sh                              رفع إصدار جديد (Comm
 - الإصدار `v2.1.0`: إصلاح المعاينة (فيديو + صوت + فلاتر/صوت/تلاشي فعلي)، دمج شريط الوقت والمسطرة داخل التايملاين، نقل أزرار الإضافة داخل اللوحة، وإضافة تبويب التأثيرات والمصغّرات وسحب المقاطع
 - الإصدار `v2.2.0`: إصلاح جذري للشاشة السوداء/عدم الصوت (مدد صريحة لكل عنصر في Composition، معالجة الصور والفراغات، صوت الفيديو داخل تسلسل الصوت، إصلاح CanvasOverlay)، إعادة شريط التشغيل والوقت فوق التايملاين، أنيميشن دخول/خروج للنصوص والأشكال (13 حركة)، أشكال هندسية قابلة للإضافة من التطبيق أو بالذكاء الاصطناعي، وأداة «قص من جزء إلى جزء» (اقتصاص/حذف نطاق) مع أزرار سريعة للمقطع المحدد
 - الإصدار `v2.2.1`: منع تراكب المقاطع عند السحب (تثبيت مواقعها تلقائياً)، الحفاظ على طبقة الصوت عند تغيير السرعة، ومعالجة أكثر أماناً للصوتيات غير المدعومة
+- الإصدار `v2.3.0`: **إصلاح الشاشة السوداء عند التعديل** (إعادة إنشاء `CompositionPlayer` لكل تغيير لأن Media3 1.11.2 يترك مستشعرات الفيديو ميتة بعد أول `setComposition`)، **تايملاين جديد بشكل CapCut** (مسطرة وقت فوق المسارات + مؤشر ثابت في المنتصف + فيلم مصغّرات + شارة السرعة + زر «+» في نهاية المسار + وقت حالي/إجمالي مثبّت)، **أداة الرسم على الفيديو** (قلم/نيون/قلم عريض/منقّط/سهم + ممحاة + 13 لوناً + حجم وشفافية + تراجع/مسح) تُحفظ كمقطع شفاف قابل للقص والتحريك والأنيميشن، **منتقي نسبة العرض** (أصلي/9:16/16:9/1:1/4:3/3:4/5.8"/4:5)، وتكبير مساحة المعاينة
 - **قاعدة العمل:** كل تعديل يُرفع إلى GitHub، وكل إصدار جديد يُنشر الـ APK الموقّع في Releases.
 
 لإصدار تحديث محلياً:

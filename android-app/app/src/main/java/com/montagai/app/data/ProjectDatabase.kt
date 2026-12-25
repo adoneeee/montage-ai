@@ -83,6 +83,7 @@ data class ClipEntity(
     val animOut: String,
     val animMs: Long,
     val shape: String,
+    val drawJson: String,
     val opacity: Float,
     val transitionMs: Long,
     val keyframesJson: String,
@@ -188,7 +189,7 @@ interface MontageDao {
 
 @Database(
     entities = [ProjectEntity::class, ClipEntity::class, MediaEntity::class, ChatEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class MontageDatabase : RoomDatabase() {
@@ -204,8 +205,15 @@ abstract class MontageDatabase : RoomDatabase() {
                     context.applicationContext,
                     MontageDatabase::class.java,
                     "montage_native.db",
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
+
+        /** v2.3.0: freehand drawing overlays (drawJson) on timeline clips. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clips ADD COLUMN drawJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
 
         /** v2.2.0: shapes, text animations, opacity and audio-track detection. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -262,6 +270,7 @@ fun ClipEntity.toDomain() = TimelineClip(
     animOut = animOut,
     animMs = animMs,
     shape = shape,
+    drawJson = drawJson,
     opacity = opacity,
     transitionMs = transitionMs,
     keyframesJson = keyframesJson,
@@ -298,6 +307,7 @@ fun TimelineClip.toEntity() = ClipEntity(
     animOut = animOut,
     animMs = animMs,
     shape = shape,
+    drawJson = drawJson,
     opacity = opacity,
     transitionMs = transitionMs,
     keyframesJson = keyframesJson,

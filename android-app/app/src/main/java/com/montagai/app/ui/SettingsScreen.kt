@@ -225,7 +225,7 @@ fun SettingsScreen(
                 SurfaceCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("عن التطبيق", style = MaterialTheme.typography.titleMedium)
-                        Text("Montage AI 2.2.1 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
+                        Text("Montage AI 2.3.0 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
                         Text("المعرّف: com.montagai.app · يعمل محلياً بالكامل بدون إنترنت")
                         Text("المشاريع تُحفظ تلقائياً في قاعدة بيانات Room، والوسائط تُنسخ إلى تخزين التطبيق الخاص.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

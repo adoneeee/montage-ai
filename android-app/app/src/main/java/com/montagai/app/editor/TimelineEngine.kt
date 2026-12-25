@@ -36,9 +36,9 @@ object TimelineEngine {
     fun addClip(project: EditorProject, clip: TimelineClip, allowOverlap: Boolean = false): TimelineClip {
         var start = max(0L, clip.startMs)
         val track = clip.trackIndex
-        if (!allowOverlap && clip.type != ClipType.TEXT && clip.type != ClipType.STICKER) {
+        if (!allowOverlap && !isOverlayType(clip.type)) {
             val occupied = project.clips
-                .filter { it.trackIndex == track && it.type != ClipType.TEXT && it.type != ClipType.STICKER }
+                .filter { it.trackIndex == track && !isOverlayType(it.type) }
                 .sortedBy { it.startMs }
             var guard = 0
             while (occupied.any { start < it.startMs + it.durationMs && start + clip.durationMs > it.startMs } && guard++ < 200) {
@@ -85,6 +85,29 @@ object TimelineEngine {
             bold = preset.bold,
             y = preset.y,
         )
+
+    /** Text, stickers, shapes and drawings float above the main track and may overlap each other. */
+    fun isOverlayType(type: ClipType): Boolean =
+        type == ClipType.TEXT || type == ClipType.STICKER || type == ClipType.SHAPE || type == ClipType.DRAW
+
+    fun drawClip(
+        project: EditorProject,
+        drawJson: String,
+        startMs: Long? = null,
+        durationMs: Long = 3000L,
+    ): TimelineClip = TimelineClip(
+        id = uid(),
+        projectId = project.id,
+        type = ClipType.DRAW,
+        trackIndex = TRACK_TEXT,
+        startMs = (startMs ?: project.playheadMs).coerceAtLeast(0L),
+        durationMs = durationMs.coerceAtLeast(250L),
+        text = "رسم",
+        drawJson = drawJson,
+        animIn = "fade",
+        animOut = "fade",
+        animMs = 300L,
+    )
 
     fun shapeClip(
         project: EditorProject,
@@ -216,12 +239,9 @@ object TimelineEngine {
      */
     fun freeStartFor(project: EditorProject, clip: TimelineClip, desiredMs: Long): Long {
         var start = desiredMs.coerceAtLeast(0L)
-        if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER || clip.type == ClipType.SHAPE) return start
+        if (isOverlayType(clip.type)) return start
         val others = project.clips
-            .filter {
-                it.id != clip.id && it.trackIndex == clip.trackIndex &&
-                    it.type != ClipType.TEXT && it.type != ClipType.STICKER && it.type != ClipType.SHAPE
-            }
+            .filter { it.id != clip.id && it.trackIndex == clip.trackIndex && !isOverlayType(it.type) }
             .sortedBy { it.startMs }
         if (others.isEmpty()) return start
         val prev = others.lastOrNull { it.startMs <= start && it.startMs + it.durationMs > start }

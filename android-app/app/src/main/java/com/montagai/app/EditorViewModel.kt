@@ -113,7 +113,8 @@ class EditorViewModel(
         }
         progressJob = viewModelScope.launch {
             while (true) {
-                delay(250L)
+                // 60ms keeps the playhead and time readout smooth while playing.
+                delay(60L)
                 exporter.pollProgress()
                 preview.tick()
             }
@@ -229,6 +230,19 @@ class EditorViewModel(
         notify("تمت إضافة ${kind.label}")
     }
 
+    /** Commits a freehand drawing (list of strokes as JSON) as an overlay clip at the playhead. */
+    fun addDrawUi(drawJson: String, startMs: Long? = null, durationMs: Long = 3000L) {
+        if (com.montagai.app.editor.DrawRenderer.parse(drawJson).isEmpty()) {
+            notify("ارسم شيئاً أولاً")
+            return
+        }
+        val clip = TimelineEngine.drawClip(_project.value, drawJson, startMs, durationMs)
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تمت إضافة الرسم على الفيديو")
+    }
+
     fun trimClipUi(clipId: String, edge: String, newTimeMs: Long) {
         val trimmed = TimelineEngine.trimClip(_project.value, clipId, edge, newTimeMs) ?: return
         mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) trimmed else it }) }
@@ -299,6 +313,8 @@ class EditorViewModel(
     }
 
     fun setPlayheadUi(ms: Long) {
+        // Scrubbing the timeline pauses playback, like CapCut, so the playhead follows the finger.
+        if (preview.playing.value) preview.pause()
         _project.update { it.copy(playheadMs = ms.coerceAtLeast(0L)) }
         preview.seekTo(ms)
     }
@@ -505,6 +521,7 @@ class EditorViewModel(
                     put("x", c.x); put("y", c.y); put("speed", c.speed); put("volume", c.volume)
                     put("anim_in", c.animIn); put("anim_out", c.animOut); put("anim_ms", c.animMs)
                     put("shape", c.shape); put("opacity", c.opacity)
+                    put("draw_strokes", com.montagai.app.editor.DrawRenderer.parse(c.drawJson).size)
                     put("color", String.format("#%06X", (c.textColor and 0xFFFFFF).toInt()))
                 }) }
             }

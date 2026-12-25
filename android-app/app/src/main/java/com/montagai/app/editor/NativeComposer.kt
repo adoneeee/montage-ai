@@ -61,8 +61,23 @@ class NativeComposer(private val context: Context) {
     fun outputSize(project: EditorProject, settings: ExportSettings): Size {
         val shortSide = settings.resolution.coerceIn(360, 1080)
         val aspect = project.aspect
-        val scale = shortSide / min(aspect.width, aspect.height).toFloat()
-        return Size((aspect.width * scale).roundToLong().toInt(), (aspect.height * scale).roundToLong().toInt())
+        var w = aspect.width
+        var h = aspect.height
+        if (aspect == com.montagai.app.data.AspectRatio.ORIGINAL) {
+            // "Original" keeps the first video/image's own aspect ratio.
+            val asset = project.clips
+                .sortedBy { it.startMs }
+                .filter { it.type == ClipType.VIDEO || it.type == ClipType.IMAGE }
+                .mapNotNull { c -> project.media.firstOrNull { it.id == c.mediaId } }
+                .firstOrNull { it.width > 0 && it.height > 0 }
+                ?: project.media.firstOrNull { it.width > 0 && it.height > 0 }
+            if (asset != null) {
+                w = asset.width
+                h = asset.height
+            }
+        }
+        val scale = shortSide / min(w, h).toFloat()
+        return Size((w * scale).roundToLong().toInt(), (h * scale).roundToLong().toInt())
     }
 
     fun build(project: EditorProject, settings: ExportSettings, includeText: Boolean = true): Composition {
@@ -122,7 +137,7 @@ class NativeComposer(private val context: Context) {
         )
         if (includeText) {
             val overlays = project.clips.filter {
-                it.type == ClipType.TEXT || it.type == ClipType.STICKER || it.type == ClipType.SHAPE
+                it.type == ClipType.TEXT || it.type == ClipType.STICKER || it.type == ClipType.SHAPE || it.type == ClipType.DRAW
             }
             if (overlays.isNotEmpty()) {
                 globalEffects.add(OverlayEffect(listOf(TimelineCanvasOverlay(overlays, out.width, out.height))))
@@ -388,6 +403,8 @@ class NativeComposer(private val context: Context) {
         }
 
         override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+            // CanvasOverlay reuses one Bitmap for every frame, so it must be wiped before drawing.
+            canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
             val timeMs = presentationTimeUs / 1000L
             val shortSide = min(canvasWidth, canvasHeight).toFloat()
             val designScale = shortSide / 1080f
@@ -445,6 +462,17 @@ class NativeComposer(private val context: Context) {
                 when (clip.type) {
                     ClipType.SHAPE -> drawShape(canvas, clip, shortSide, alphaInt)
                     ClipType.STICKER -> drawText(canvas, clip, designScale, alphaInt, 1f)
+                    ClipType.DRAW -> {
+                        // Strokes are stored in full-canvas normalized coordinates.
+                        canvas.translate(-canvasWidth / 2f, -canvasHeight / 2f)
+                        DrawRenderer.draw(
+                            canvas = canvas,
+                            strokes = DrawRenderer.parse(clip.drawJson),
+                            width = canvasWidth.toFloat(),
+                            height = canvasHeight.toFloat(),
+                            alphaMul = alpha,
+                        )
+                    }
                     else -> drawText(canvas, clip, designScale, alphaInt, reveal)
                 }
                 canvas.restore()

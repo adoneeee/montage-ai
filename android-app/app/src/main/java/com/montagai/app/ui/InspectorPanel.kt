@@ -71,7 +71,7 @@ fun InspectorPanel(
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("خصائص المقطع", style = MaterialTheme.typography.titleMedium)
         Text(
-            "${clip.type.name} · ${formatTime(clip.startMs)} → ${formatTime(clip.startMs + clip.durationMs)}",
+            "${clipTypeLabel(clip.type)} · ${formatTime(clip.startMs)} → ${formatTime(clip.startMs + clip.durationMs)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -123,7 +123,7 @@ fun InspectorPanel(
             ColorRow(selected = clip.textColor, onPick = { onUpdate(clip.copy(textColor = it)) })
         }
 
-        if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER || clip.type == ClipType.SHAPE) {
+        if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER || clip.type == ClipType.SHAPE || clip.type == ClipType.DRAW) {
             Spacer(Modifier.height(2.dp))
             Text("حركة الدخول", style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

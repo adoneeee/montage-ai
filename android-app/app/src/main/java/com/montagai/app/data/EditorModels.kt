@@ -9,7 +9,8 @@ enum class ClipType(val serialized: String) {
     AUDIO("audio"),
     TEXT("text"),
     STICKER("sticker"),
-    SHAPE("shape");
+    SHAPE("shape"),
+    DRAW("draw");
 
     companion object {
         fun from(value: String): ClipType = entries.firstOrNull { it.serialized == value } ?: VIDEO
@@ -60,13 +61,24 @@ enum class TextAnimation(val label: String, val key: String) {
     }
 }
 
+/**
+ * Output aspect ratios. [ORIGINAL] keeps the first video/image's own aspect ratio; its width/height
+ * here are only a fallback when the project has no visual media yet.
+ */
 enum class AspectRatio(val label: String, val width: Int, val height: Int) {
+    ORIGINAL("أصلي", 1080, 1920),
     NINE_SIXTEEN("9:16", 1080, 1920),
     SIXTEEN_NINE("16:9", 1920, 1080),
     ONE_ONE("1:1", 1080, 1080),
+    FOUR_THREE("4:3", 1440, 1080),
+    THREE_FOUR("3:4", 1080, 1440),
+    IPHONE_58("5.8\"", 1080, 2340),
     FOUR_FIVE("4:5", 1080, 1350);
 
     companion object {
+        /** Ratios shown in the picker (CapCut-style order). */
+        val pickerOrder: List<AspectRatio> = listOf(ORIGINAL, NINE_SIXTEEN, SIXTEEN_NINE, ONE_ONE, FOUR_THREE, THREE_FOUR, IPHONE_58, FOUR_FIVE)
+
         fun from(value: String): AspectRatio = entries.firstOrNull { it.name == value } ?: NINE_SIXTEEN
     }
 }
@@ -156,6 +168,7 @@ data class TimelineClip(
     val animOut: String = "none",
     val animMs: Long = 600L,
     val shape: String = "",
+    val drawJson: String = "[]",
     val opacity: Float = 1f,
     val transitionMs: Long = 0L,
     val keyframesJson: String = "[]",
@@ -204,6 +217,17 @@ data class ChatMessage(
     val content: String = "",
     val toolSummary: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+)
+
+/** One freehand stroke of a drawing overlay. Points are normalized x,y pairs (0..1 of canvas). */
+@Serializable
+data class DrawStroke(
+    val points: List<Float> = emptyList(),
+    val color: Long = 0xFFFF3B30L,
+    val width: Float = 0.018f,
+    val alpha: Float = 1f,
+    val style: String = "solid",
+    val erase: Boolean = false,
 )
 
 data class ExportSettings(

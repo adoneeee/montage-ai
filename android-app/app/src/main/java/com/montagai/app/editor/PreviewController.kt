@@ -1,6 +1,8 @@
 package com.montagai.app.editor
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
@@ -16,10 +18,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.max
 
-/** Native WYSIWYG preview player backed by Media3 CompositionPlayer. */
+/**
+ * Native WYSIWYG preview player backed by Media3 CompositionPlayer.
+ *
+ * Media3 1.11.x keeps its internal video graph and input sinks across setComposition() calls.
+ * When the previous sequence players are released they tear down that graph, while the next
+ * setComposition() reuses the same (now dead) sinks — so the preview turns black after the first
+ * edit even though export (which builds a fresh Transformer pipeline every time) keeps working.
+ * The reliable fix is to build a brand-new CompositionPlayer for every composition change and
+ * release the old one, re-attaching the current Surface.
+ */
 class PreviewController(private val context: Context) {
-    private val player: CompositionPlayer = CompositionPlayer.Builder(context).build()
     private val composer = NativeComposer(context)
+    private val handler = Handler(Looper.getMainLooper())
+
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             _playing.value = playbackState == Player.STATE_READY && player.isPlaying
@@ -50,20 +62,30 @@ class PreviewController(private val context: Context) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private var player: CompositionPlayer = createPlayer()
+    private var surface: Surface? = null
     private var surfaceSize: Size? = null
     private var lastSignature: String? = null
     private var prepared = false
     private var durationMs = 0L
+    private var pendingRebuild: Runnable? = null
+    private var pendingProject: EditorProject? = null
+    private var pendingSettings: ExportSettings? = null
 
     init {
         player.addListener(listener)
-        player.setAudioAttributes(
+    }
+
+    private fun createPlayer(): CompositionPlayer {
+        val p = CompositionPlayer.Builder(context).build()
+        p.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build(),
             true,
         )
+        return p
     }
 
     fun outputSize(project: EditorProject, settings: ExportSettings): Size =
@@ -72,13 +94,21 @@ class PreviewController(private val context: Context) {
     /** The Surface is owned by SurfaceView; only the player binding is managed here. */
     fun attachSurface(surface: Surface, width: Int, height: Int) {
         val size = Size(width.coerceAtLeast(2), height.coerceAtLeast(2))
-        surfaceSize = size
-        player.setVideoSurface(surface, size)
+        this.surface = surface
+        this.surfaceSize = size
+        runCatching { player.setVideoSurface(surface, size) }
     }
 
-    fun detachSurface() {
+    /**
+     * Detaches [surface] (or whatever is attached when null). The surface is only cleared when it
+     * is still the current one, because Compose can create the new SurfaceView before destroying
+     * the old one when the output size changes.
+     */
+    fun detachSurface(surface: Surface? = null) {
+        if (surface != null && this.surface != null && this.surface !== surface) return
+        this.surface = null
         surfaceSize = null
-        player.clearVideoSurface()
+        runCatching { player.clearVideoSurface() }
     }
 
     fun setComposition(project: EditorProject, settings: ExportSettings, force: Boolean = false) {
@@ -86,60 +116,90 @@ class PreviewController(private val context: Context) {
         if (!force && signature == lastSignature && prepared) return
         lastSignature = signature
         durationMs = TimelineEngine.durationMs(project)
+        pendingProject = project
+        pendingSettings = settings
         _error.value = null
-        val wasPlaying = player.isPlaying
-        val pos = player.currentPosition.coerceIn(0L, max(0L, durationMs))
+        pendingRebuild?.let { handler.removeCallbacks(it) }
+        val task = Runnable { rebuildPlayer() }
+        pendingRebuild = task
+        // First composition is applied immediately; later edits are coalesced briefly so that
+        // dragging a slider doesn't spawn a player per frame.
+        handler.postDelayed(task, if (prepared) 90L else 0L)
+    }
+
+    private fun rebuildPlayer() {
+        pendingRebuild = null
+        val project = pendingProject ?: return
+        val settings = pendingSettings ?: return
+        val old = player
+        val wasPlaying = runCatching { old.isPlaying }.getOrDefault(false)
+        val pos = runCatching { old.currentPosition }.getOrDefault(_positionMs.value)
+            .coerceIn(0L, max(0L, durationMs))
+        old.removeListener(listener)
+        runCatching { old.release() }
+
+        val fresh = createPlayer()
+        player = fresh
+        fresh.addListener(listener)
+        surface?.let { s -> surfaceSize?.let { sz -> runCatching { fresh.setVideoSurface(s, sz) } } }
         runCatching {
-            player.setComposition(composer.build(project, settings))
-            // CompositionPlayer re-prepares its internal players when the composition changes.
-            player.prepare()
+            fresh.setComposition(composer.build(project, settings), pos)
+            fresh.prepare()
             prepared = true
-            player.seekTo(pos)
-            if (wasPlaying) player.play()
+            if (wasPlaying) fresh.play()
         }.onFailure { e ->
+            prepared = false
             _error.value = "تعذّر تجهيز المعاينة: ${e.message ?: e.javaClass.simpleName}"
             Log.e(TAG, "Failed to set composition", e)
         }
         _positionMs.value = pos
+        _playing.value = wasPlaying && prepared
     }
 
     fun retry(project: EditorProject, settings: ExportSettings) {
+        prepared = false
+        lastSignature = null
         setComposition(project, settings, force = true)
     }
 
     fun playPause() {
-        if (player.isPlaying) {
-            player.pause()
+        val p = player
+        if (p.isPlaying) {
+            p.pause()
         } else {
-            if (durationMs > 0 && player.currentPosition >= durationMs - 80L) seekTo(0L)
-            player.play()
+            if (durationMs > 0 && p.currentPosition >= durationMs - 80L) seekTo(0L)
+            if (prepared) p.play()
         }
     }
 
     fun play() {
-        if (durationMs > 0 && player.currentPosition >= durationMs - 80L) seekTo(0L)
-        player.play()
+        val p = player
+        if (durationMs > 0 && p.currentPosition >= durationMs - 80L) seekTo(0L)
+        if (prepared) p.play()
     }
 
     fun pause() {
-        player.pause()
+        runCatching { player.pause() }
     }
 
     fun seekTo(ms: Long) {
         val clamped = ms.coerceIn(0L, max(0L, durationMs))
         _positionMs.value = clamped
-        player.seekTo(clamped)
+        runCatching { player.seekTo(clamped) }
     }
 
     fun tick() {
-        if (player.isPlaying) {
-            _positionMs.value = player.currentPosition.coerceIn(0L, max(0L, durationMs))
+        val p = player
+        if (p.isPlaying) {
+            _positionMs.value = p.currentPosition.coerceIn(0L, max(0L, durationMs))
         }
     }
 
     fun release() {
+        pendingRebuild?.let { handler.removeCallbacks(it) }
+        pendingRebuild = null
         player.removeListener(listener)
-        player.release()
+        runCatching { player.release() }
     }
 
     private fun describe(error: PlaybackException): String {
