@@ -39,6 +39,7 @@ jobs:
           test -f "$SDK/platforms/android-36/android.jar"
           test -x "$SDK/build-tools/36.0.0/apksigner"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$SDK/build-tools/36.0.0" >> "$GITHUB_ENV"
 
       - name: Restore signing keystore
