@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -25,7 +26,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
-data class ToolResult(val ok: Boolean, val message: String, val data: JsonElement? = null) {
+data class ToolResult(
+    val ok: Boolean,
+    val message: String,
+    val data: JsonElement? = null,
+    /** Frames to attach to the next model turn (see_video). Never serialized into the tool message. */
+    val images: List<FrameImage> = emptyList(),
+) {
     fun toJson(): String = buildJsonObject {
         put("ok", ok)
         put("message", message)
@@ -54,13 +61,20 @@ interface EditorActions {
     fun applyTemplate(templateId: String): ToolResult
     fun beatCut(clipId: String, bpm: Int): ToolResult
     fun addKeyframe(clipId: String, tMs: Long, props: Map<String, Float>): ToolResult
+
+    /* -------- seeing & hearing the video -------- */
+    fun seeVideo(mediaId: String?, startMs: Long?, endMs: Long?, count: Int?): ToolResult
+    fun analyzeMedia(clipId: String?, mediaId: String?): ToolResult
+    fun transcribeMedia(clipId: String?, mediaId: String?, language: String?): ToolResult
+    fun addCaptions(clipId: String?, mediaId: String?, language: String?, preset: String?, maxChars: Int?): ToolResult
+    fun autoCutBoring(clipId: String?, mode: String?, sensitivity: Float?): ToolResult
 }
 
 class AiAssistant(private val actions: EditorActions) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     suspend fun testConnection(settings: AiSettings): Result<String> = withContext(Dispatchers.IO) {
@@ -79,69 +93,161 @@ class AiAssistant(private val actions: EditorActions) {
         }
     }
 
+    /**
+     * Runs one assistant turn. [attachments] is the storyboard of the current timeline (frames the
+     * model can literally see); tool calls may add more frames (see_video) mid-turn.
+     */
     suspend fun chat(
         settings: AiSettings,
         history: List<Pair<String, String>>,
         userMessage: String,
+        attachments: List<FrameImage> = emptyList(),
         onProgress: (String) -> Unit,
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         runCatching {
-            val messages = mutableListOf<JsonObject>()
-            messages += buildJsonObject {
-                put("role", "system")
-                put("content", SYSTEM_PROMPT + "\n\nCURRENT_PROJECT_STATE:\n" + actions.currentStateJson())
-            }
+            var messages = mutableListOf<JsonObject>()
+            messages += systemMessage()
             for (h in history.takeLast(12)) {
                 messages += buildJsonObject { put("role", h.first); put("content", h.second) }
             }
-            messages += buildJsonObject { put("role", "user"); put("content", userMessage) }
+            messages += userMessageNode(userMessage, attachments)
 
             val toolSummary = StringBuilder()
             var finalText = ""
-            repeat(5) { round ->
-                val body = buildJsonObject {
-                    put("model", settings.model)
-                    put("temperature", settings.temperature)
-                    putJsonArray("messages") { messages.forEach { add(it) } }
-                    put("tools", toolDefinitions())
-                    put("tool_choice", "auto")
-                }.toString()
-                val resp = execute(settings, body)
+            var rounds = 0
+            while (rounds < MAX_ROUNDS) {
+                rounds++
+                val resp = try {
+                    execute(settings, buildBody(settings, messages))
+                } catch (e: Exception) {
+                    // Text-only models reject image parts with HTTP 400/422: drop the frames and retry once.
+                    if (hasImages(messages) && e.message?.contains("HTTP 4") == true) {
+                        messages = stripImages(messages)
+                        execute(settings, buildBody(settings, messages))
+                    } else {
+                        throw e
+                    }
+                }
                 val choices = resp.jsonObject["choices"]?.jsonArray ?: emptyList<JsonElement>()
-                val message = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject ?: return@repeat
+                val message = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject ?: break
                 val calls = message["tool_calls"]?.jsonArray ?: emptyList<JsonElement>()
                 if (calls.isEmpty()) {
-                    finalText = message["content"]?.jsonPrimitive?.content ?: "تم ✓"
-                    return@repeat
+                    finalText = message["content"]?.jsonPrimitive?.contentOrNull ?: "تم ✓"
+                    break
                 }
                 messages += message
+                val pendingImages = mutableListOf<FrameImage>()
                 for (call in calls) {
-                    val callId = call.jsonObject["id"]?.jsonPrimitive?.content ?: "call"
+                    val callId = call.jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: "call"
                     val fn = call.jsonObject["function"]?.jsonObject ?: continue
-                    val name = fn["name"]?.jsonPrimitive?.content ?: continue
-                    val argsRaw = fn["arguments"]?.jsonPrimitive?.content ?: "{}"
+                    val name = fn["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                    val argsRaw = fn["arguments"]?.jsonPrimitive?.contentOrNull ?: "{}"
                     val args = runCatching { json.parseToJsonElement(argsRaw).jsonObject }.getOrDefault(JsonObject(emptyMap()))
                     onProgress("تنفيذ: $name")
                     val result = runCatching { executeTool(name, args) }
                         .getOrElse { ToolResult(false, it.message ?: "خطأ في الأداة") }
                     toolSummary.append(if (result.ok) "✓ $name; " else "✗ $name: ${result.message}; ")
+                    if (result.images.isNotEmpty()) pendingImages += result.images
                     messages += buildJsonObject {
                         put("role", "tool")
                         put("tool_call_id", callId)
                         put("content", result.toJson())
                     }
                 }
-                // Refresh state snapshot before the next tool round
-                if (round < 4) {
-                    messages[0] = buildJsonObject {
-                        put("role", "system")
-                        put("content", SYSTEM_PROMPT + "\n\nCURRENT_PROJECT_STATE:\n" + actions.currentStateJson())
-                    }
+                if (pendingImages.isNotEmpty()) {
+                    messages += framesNode(pendingImages)
                 }
+                // Refresh the state snapshot before the next round so the model sees the new timeline.
+                messages[0] = systemMessage()
             }
             if (finalText.isBlank()) finalText = "تم تنفيذ الطلب. $toolSummary"
             finalText.trim() to toolSummary.toString().trim()
         }
+    }
+
+    private fun systemMessage(): JsonObject = buildJsonObject {
+        put("role", "system")
+        put("content", SYSTEM_PROMPT + "\n\nCURRENT_PROJECT_STATE:\n" + actions.currentStateJson())
+    }
+
+    private fun buildBody(settings: AiSettings, messages: List<JsonObject>): String = buildJsonObject {
+        put("model", settings.model)
+        put("temperature", settings.temperature)
+        putJsonArray("messages") { messages.forEach { add(it) } }
+        put("tools", toolDefinitions())
+        put("tool_choice", "auto")
+    }.toString()
+
+    private fun userMessageNode(text: String, attachments: List<FrameImage>): JsonObject {
+        if (attachments.isEmpty()) {
+            return buildJsonObject { put("role", "user"); put("content", text) }
+        }
+        val intro = buildString {
+            append("لقطات من الفيديو الحالي (من التايملاين، كل لقطة مع توقيتها):\n")
+            attachments.forEachIndexed { i, img -> append("${i + 1}. ${img.label}\n") }
+            append("(استخدم see_video لمشاهدة لقطات إضافية من نطاق محدد.)")
+        }
+        return buildJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                add(buildJsonObject { put("type", "text"); put("text", "$text\n\n$intro") })
+                attachments.forEach { add(imagePart(it)) }
+            }
+        }
+    }
+
+    private fun framesNode(images: List<FrameImage>): JsonObject {
+        val intro = buildString {
+            append("هذه اللقطات التي طلبتها عبر see_video (كل لقطة مع توقيتها على التايملاين):\n")
+            images.forEachIndexed { i, img -> append("${i + 1}. ${img.label}\n") }
+        }
+        return buildJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                add(buildJsonObject { put("type", "text"); put("text", intro) })
+                images.forEach { add(imagePart(it)) }
+            }
+        }
+    }
+
+    private fun imagePart(img: FrameImage): JsonObject = buildJsonObject {
+        put("type", "image_url")
+        putJsonObject("image_url") {
+            put("url", "data:image/jpeg;base64,${img.base64Jpeg}")
+            put("detail", "low")
+        }
+    }
+
+    private fun hasImages(messages: List<JsonObject>): Boolean = messages.any { m ->
+        val c = m["content"]
+        c is JsonArray && c.any { part -> (part as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull == "image_url" }
+    }
+
+    /** Replaces image parts with a short note so text-only models can still answer. */
+    private fun stripImages(messages: List<JsonObject>): MutableList<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        for (m in messages) {
+            val c = m["content"]
+            val isImageArray = c is JsonArray && c.any { part ->
+                (part as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull == "image_url"
+            }
+            if (!isImageArray) {
+                out += m
+                continue
+            }
+            val text = (c as JsonArray).mapNotNull { part ->
+                val o = part as? JsonObject ?: return@mapNotNull null
+                if (o["type"]?.jsonPrimitive?.contentOrNull == "text") o["text"]?.jsonPrimitive?.contentOrNull else null
+            }.joinToString("\n")
+            out += buildJsonObject {
+                for ((k, v) in m) if (k != "content") put(k, v)
+                put(
+                    "content",
+                    "$text\n(ملاحظة: النموذج الحالي لا يدعم الصور، لذلك لم تُرفق اللقطات. استخدم analyze_media و transcribe_media لتحليل المحتوى.)",
+                )
+            }
+        }
+        return out
     }
 
     private fun execute(settings: AiSettings, body: String): JsonElement {
@@ -229,6 +335,30 @@ class AiAssistant(private val actions: EditorActions) {
                 v.jsonPrimitive.contentOrNull()?.toFloatOrNull()?.let { k to it }
             }?.toMap() ?: emptyMap<String, Float>(),
         )
+        "see_video" -> actions.seeVideo(
+            args.str("media_id").ifBlank { null },
+            args.long("start_ms"),
+            args.long("end_ms"),
+            args.int("count"),
+        )
+        "analyze_media" -> actions.analyzeMedia(args.str("clip_id").ifBlank { null }, args.str("media_id").ifBlank { null })
+        "transcribe_media" -> actions.transcribeMedia(
+            args.str("clip_id").ifBlank { null },
+            args.str("media_id").ifBlank { null },
+            args.str("language").ifBlank { null },
+        )
+        "add_captions" -> actions.addCaptions(
+            args.str("clip_id").ifBlank { null },
+            args.str("media_id").ifBlank { null },
+            args.str("language").ifBlank { null },
+            args.str("preset").ifBlank { "caption" },
+            args.int("max_chars") ?: 42,
+        )
+        "auto_cut_boring" -> actions.autoCutBoring(
+            args.str("clip_id").ifBlank { null },
+            args.str("mode").ifBlank { "both" },
+            args.float("sensitivity") ?: 0.5f,
+        )
         else -> ToolResult(false, "أداة غير معروفة: $name")
     }
 
@@ -239,13 +369,27 @@ class AiAssistant(private val actions: EditorActions) {
     private fun JsonObject.float(key: String): Float? = this[key]?.jsonPrimitive?.contentOrNull()?.toFloatOrNull()
 
     companion object {
+        private const val MAX_ROUNDS = 8
+
         private val SYSTEM_PROMPT = """
-You are Montage AI, the native AI video director inside a real Android video editor.
+You are Montage AI, the native AI video director inside a real Android video editor (Kotlin + Jetpack Compose).
 You control the project ONLY by calling the provided tools. Never claim an edit happened unless the tool returned ok:true.
 Use Arabic in your replies to the user. You may call multiple tools per turn; get IDs from CURRENT_PROJECT_STATE or get_project_state.
 Times are in milliseconds. Coordinates x,y are normalized 0..1. Prefer create_montage for assembling multiple shots.
 You can also draw geometric shapes over the video with add_shape (e.g. red rectangle, blue arrow), animate any text/sticker/shape with animate_clip (fade, slide, zoom, pop, bounce, typewriter, spin, elastic), and cut a clip between two local times with cut_clip (mode=keep to trim, mode=remove to delete that portion).
 Use Arabic color names mapped to hex (#FF0000 red, #0000FF blue, #00FF00 green, #FFD700 yellow, #FFFFFF white, #000000 black).
+
+SEEING THE VIDEO:
+- The user message may include a storyboard of frames sampled from the timeline. Each frame is labeled with its timeline position (e.g. "00:05.0"). Read them carefully to understand what is on screen.
+- Call see_video to look at more frames of a specific range (before cutting, describing a scene, reading on-screen text, checking quality).
+- analyze_media returns objective per-window motion, brightness, loudness plus silent/static ranges and scene cuts, already converted to clip-local ms.
+
+HEARING THE VIDEO:
+- transcribe_media returns a timestamped transcript of what is said (cached per media).
+- add_captions transcribes and creates synced caption clips on the timeline. Use it for requests like "كابشنز", "ترجمة", "نص على الفيديو", "subtitle". Afterwards you may restyle them with update_clip.
+- auto_cut_boring removes silent and/or static ("boring") ranges automatically. Use it for "قصقص اللقطات المملة", or call cut_clip(mode=remove) yourself using ranges from analyze_media or what you saw in the frames.
+
+ORDER OF OPERATIONS: if the user wants both cutting and captions, cut first, then add captions so timings stay in sync.
 Destructive actions are allowed but avoid clear_timeline unless the user explicitly asks for a full rebuild.
 """.trimIndent()
 
@@ -266,7 +410,6 @@ Destructive actions are allowed but avoid clear_timeline unless the user explici
             }
             fun str(desc: String) = buildJsonObject { put("type", "string"); put("description", desc) }
             fun num(desc: String) = buildJsonObject { put("type", "number"); put("description", desc) }
-            fun bool(desc: String) = buildJsonObject { put("type", "boolean"); put("description", desc) }
 
             tool("get_project_state", "Read current project state, clips, media IDs and timing.")
             tool("add_clip", "Add a media clip to the timeline.", {
@@ -322,6 +465,34 @@ Destructive actions are allowed but avoid clear_timeline unless the user explici
                 put("clip_id", str("Clip ID.")); put("t_ms", num("Local time ms."))
                 put("props", buildJsonObject { put("type", "object"); put("description", "x,y,scale,rotation,opacity,volume") })
             }, listOf("clip_id", "t_ms", "props"))
+
+            /* -------- seeing & hearing -------- */
+            tool("see_video", "Look at the video: extract frames from a media/clip range and attach them as images so you can see them. Use it to inspect scenes, read on-screen text, or judge quality before cutting.", {
+                put("media_id", str("Media ID (optional, defaults to the first video)."))
+                put("start_ms", num("Timeline start ms (optional)."))
+                put("end_ms", num("Timeline end ms (optional)."))
+                put("count", num("How many frames 1..8 (default 4)."))
+            })
+            tool("analyze_media", "Analyze the clip's motion, brightness, loudness, silence and scene cuts on-device. Returns ranges in clip-local ms ready for cut_clip or auto_cut_boring.", {
+                put("clip_id", str("Clip ID (optional, defaults to the first video clip)."))
+                put("media_id", str("Media ID (optional)."))
+            })
+            tool("transcribe_media", "Speech-to-text: transcribe what is said in the clip's audio and return timestamped segments.", {
+                put("clip_id", str("Clip ID (optional)."))
+                put("media_id", str("Media ID (optional)."))
+                put("language", str("ISO code like ar or en (optional)."))
+            })
+            tool("add_captions", "Auto captions: transcribe the clip's speech and create synced caption text clips on the timeline (replaces previous auto captions).", {
+                put("clip_id", str("Clip ID (optional)."))
+                put("language", str("ISO code like ar or en (optional)."))
+                put("preset", str("caption|subtitle|lower_third (default caption)."))
+                put("max_chars", num("Max characters per caption line (default 42)."))
+            })
+            tool("auto_cut_boring", "Remove silent and/or static (boring) ranges from a video clip automatically.", {
+                put("clip_id", str("Clip ID (optional, defaults to the first video clip)."))
+                put("mode", str("silence|static|both (default both)."))
+                put("sensitivity", num("0..1, higher keeps more (default 0.5)."))
+            })
         }
     }
 }

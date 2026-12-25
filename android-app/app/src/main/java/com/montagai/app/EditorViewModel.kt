@@ -7,7 +7,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.montagai.app.ai.AiAssistant
 import com.montagai.app.ai.EditorActions
+import com.montagai.app.ai.FrameImage
+import com.montagai.app.ai.MediaInspector
+import com.montagai.app.ai.MediaTranscriber
 import com.montagai.app.ai.ToolResult
+import com.montagai.app.ai.Transcript
+import com.montagai.app.ai.TranscriptSegment
+import com.montagai.app.data.AiProvider
 import com.montagai.app.data.AiSettings
 import com.montagai.app.data.AspectRatio
 import com.montagai.app.data.ClipType
@@ -27,8 +33,10 @@ import com.montagai.app.editor.NativeComposer
 import com.montagai.app.editor.NativeExporter
 import com.montagai.app.editor.PreviewController
 import com.montagai.app.editor.TimelineEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,12 +45,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToLong
 
 class EditorViewModel(
     private val appContext: Context,
@@ -457,7 +471,22 @@ class EditorViewModel(
         _aiBusy.value = true
         _aiStatus.value = "جارٍ التفكير..."
         val history = _chat.value.dropLast(1).map { it.role to it.content }
-        val result = ai.chat(_aiSettings.value, history, trimmed) { _aiStatus.value = it }
+        val settings = _aiSettings.value
+        // Let the model actually SEE the video: attach a storyboard of the timeline to the message.
+        val attachments = if (settings.visionAuto && settings.provider != AiProvider.DEEPSEEK) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    _aiStatus.value = "جارٍ استخراج لقطات من الفيديو..."
+                    MediaInspector.storyboard(_project.value, maxFrames = 6).map { f ->
+                        FrameImage(
+                            label = "${MediaInspector.clock(f.timelineMs)} · clip=${f.clipId} · media=${f.mediaId}",
+                            base64Jpeg = f.base64Jpeg,
+                        )
+                    }
+                }.getOrDefault(emptyList())
+            }
+        } else emptyList()
+        val result = ai.chat(settings, history, trimmed, attachments) { _aiStatus.value = it }
         _aiBusy.value = false
         _aiStatus.value = ""
         result.onSuccess { (reply, summary) ->
@@ -743,6 +772,332 @@ class EditorViewModel(
         if (_project.value.clips.none { it.id == clipId }) return ToolResult(false, "clip_id غير موجود")
         addKeyframeUi(clipId, tMs, props)
         return ToolResult(true, "تمت إضافة إطار مفتاحي")
+    }
+
+    /* -------------------- seeing & hearing the video (AI tools) -------------------- */
+
+    private val transcriber by lazy {
+        MediaTranscriber(MediaTranscriber.buildClient(), json, File(appContext.cacheDir, "asr"))
+    }
+    private val transcriptJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** Resolves a clip + its media asset, falling back to the first video (then audio) clip. */
+    private fun resolveClip(clipId: String?, mediaId: String?): Pair<TimelineClip, MediaAsset>? {
+        val p = _project.value
+        val clip = when {
+            clipId != null -> p.clips.firstOrNull { it.id == clipId } ?: return null
+            mediaId != null -> p.clips.filter { it.mediaId == mediaId }.minByOrNull { it.startMs }
+            else -> p.clips.filter { it.type == ClipType.VIDEO && it.trackIndex == TimelineEngine.TRACK_MAIN }.minByOrNull { it.startMs }
+                ?: p.clips.filter { it.type == ClipType.VIDEO }.minByOrNull { it.startMs }
+                ?: p.clips.filter { it.type == ClipType.IMAGE }.minByOrNull { it.startMs }
+                ?: p.clips.filter { it.type == ClipType.AUDIO }.minByOrNull { it.startMs }
+        }
+        val asset = clip?.let { c -> p.media.firstOrNull { it.id == c.mediaId } }
+            ?: mediaId?.let { id -> p.media.firstOrNull { it.id == id } }
+            ?: p.media.firstOrNull { it.type == ClipType.VIDEO }
+            ?: p.media.firstOrNull { it.type == ClipType.IMAGE }
+            ?: p.media.firstOrNull { it.type == ClipType.AUDIO }
+            ?: return null
+        val resolved = clip ?: TimelineClip(
+            id = "",
+            projectId = p.id,
+            type = asset.type,
+            mediaId = asset.id,
+            trackIndex = if (asset.type == ClipType.AUDIO) TimelineEngine.TRACK_AUDIO else TimelineEngine.TRACK_MAIN,
+            startMs = 0L,
+            durationMs = asset.durationMs.takeIf { it > 0L } ?: 4000L,
+        )
+        return resolved to asset
+    }
+
+    override fun seeVideo(mediaId: String?, startMs: Long?, endMs: Long?, count: Int?): ToolResult {
+        val (clip, asset) = resolveClip(null, mediaId)
+            ?: return ToolResult(false, "لا يوجد فيديو أو صورة في المشروع")
+        val n = (count ?: 4).coerceIn(1, 8)
+        val isImage = asset.type == ClipType.IMAGE
+        val clipEnd = clip.startMs + clip.durationMs
+        val tlStart = (startMs ?: clip.startMs).coerceIn(clip.startMs, (clipEnd - 100L).coerceAtLeast(clip.startMs))
+        val tlEnd = (endMs ?: clipEnd).coerceIn(tlStart + 100L, clipEnd)
+        _aiStatus.value = "جارٍ استخراج لقطات من الفيديو..."
+        val images = mutableListOf<FrameImage>()
+        val frames = mutableListOf<JsonObject>()
+        for (i in 0 until n) {
+            val tl = if (isImage) clip.startMs else tlStart + ((tlEnd - tlStart) * i + (tlEnd - tlStart) / 2L) / n
+            val src = if (isImage) 0L else clip.sourceStartMs + ((tl - clip.startMs).coerceAtLeast(0L) * clip.speed).roundToLong()
+            val b64 = MediaInspector.extractFrameBase64(asset.filePath, src, 512, 72) ?: continue
+            images += FrameImage(
+                label = "${MediaInspector.clock(tl)} · clip=${clip.id} · media=${asset.id}",
+                base64Jpeg = b64,
+            )
+            frames += buildJsonObject {
+                put("timeline_ms", tl)
+                put("source_ms", src)
+                put("clip_id", clip.id)
+                put("media_id", asset.id)
+            }
+        }
+        if (images.isEmpty()) return ToolResult(false, "تعذّر استخراج إطارات من ${asset.name}")
+        return ToolResult(
+            true,
+            "أُرفقت ${images.size} لقطة من ${asset.name} في الرسالة التالية — افحصها ثم أكمل.",
+            buildJsonObject {
+                put("clip_id", clip.id)
+                put("media_id", asset.id)
+                putJsonArray("frames") { frames.forEach { add(it) } }
+            },
+            images = images,
+        )
+    }
+
+    override fun analyzeMedia(clipId: String?, mediaId: String?): ToolResult {
+        val (clip, asset) = resolveClip(clipId, mediaId)
+            ?: return ToolResult(false, "لا يوجد مقطع فيديو أو صوت لتحليله")
+        _aiStatus.value = "جارٍ تحليل الفيديو والصوت..."
+        val analysis = MediaInspector.analyze(asset.filePath, asset.durationMs) { msg -> _aiStatus.value = msg }
+        if (analysis.durationMs <= 0L) return ToolResult(false, "تعذّر قراءة ${asset.name}")
+
+        fun toLocal(srcMs: Long): Long =
+            ((srcMs - clip.sourceStartMs) / clip.speed).roundToLong().coerceIn(0L, clip.durationMs)
+
+        fun mapRanges(ranges: List<LongRange>): List<List<Long>> = ranges.mapNotNull { r ->
+            val s = toLocal(r.first)
+            val e = toLocal(r.last + 1L)
+            if (e - s >= 300L) listOf(s, e) else null
+        }
+
+        val silent = mapRanges(analysis.silent)
+        val static = mapRanges(analysis.static)
+        val cuts = analysis.cuts.map { toLocal(it) }.distinct()
+        val speech = if (analysis.windows.isEmpty()) 0f else {
+            analysis.windows.count { it.db > -40f }.toFloat() / analysis.windows.size
+        }
+        val metrics = buildString {
+            var i = 0
+            val stride = if (analysis.stepMs < 1000L) 2 else 1
+            while (i < analysis.windows.size && length < 2600) {
+                append(MediaInspector.metricLine(analysis.windows[i]))
+                append('\n')
+                i += stride
+            }
+        }
+        return ToolResult(true, "تم تحليل ${asset.name}", buildJsonObject {
+            put("clip_id", clip.id)
+            put("media_id", asset.id)
+            put("clip_duration_ms", clip.durationMs)
+            put("has_video", analysis.hasVideo)
+            put("speech_ratio", speech)
+            putJsonArray("silent_local_ms") { silent.forEach { r -> add(buildJsonArray { r.forEach { add(it) } }) } }
+            putJsonArray("static_local_ms") { static.forEach { r -> add(buildJsonArray { r.forEach { add(it) } }) } }
+            putJsonArray("cuts_local_ms") { cuts.forEach { add(it) } }
+            put("metrics", metrics)
+        })
+    }
+
+    private fun ensureTranscript(asset: MediaAsset, language: String?): Transcript {
+        val lang = language?.trim()?.lowercase(Locale.US).orEmpty()
+        val cache = File(appContext.filesDir, "ai_cache/transcripts/${asset.id}_${lang.ifBlank { "auto" }}.json")
+        if (cache.exists()) {
+            val cached = runCatching { transcriptJson.decodeFromString<Transcript>(cache.readText()) }.getOrNull()
+            if (cached != null && cached.segments.isNotEmpty()) return cached
+        }
+        val tr = transcriber.transcribe(
+            _aiSettings.value,
+            File(asset.filePath),
+            asset.durationMs,
+            language?.trim()?.ifBlank { null },
+        ) { msg -> _aiStatus.value = msg }
+        val stored = tr.copy(mediaId = asset.id, language = tr.language.ifBlank { lang })
+        runCatching {
+            cache.parentFile?.mkdirs()
+            cache.writeText(transcriptJson.encodeToString(stored))
+        }
+        return stored
+    }
+
+    override fun transcribeMedia(clipId: String?, mediaId: String?, language: String?): ToolResult {
+        val (clip, asset) = resolveClip(clipId, mediaId)
+            ?: return ToolResult(false, "لا يوجد مقطع صوتي أو فيديو")
+        val tr = runCatching { ensureTranscript(asset, language) }.getOrElse {
+            return ToolResult(false, it.message ?: "تعذّر تفريغ الصوت")
+        }
+        if (tr.segments.isEmpty()) return ToolResult(false, "لم يُعثر على كلام في ${asset.name}")
+        val local = tr.segments.mapNotNull { seg ->
+            val s = ((seg.startMs - clip.sourceStartMs) / clip.speed).roundToLong()
+            val e = ((seg.endMs - clip.sourceStartMs) / clip.speed).roundToLong()
+            if (e <= 0L || s >= clip.durationMs) null
+            else TranscriptSegment(s.coerceAtLeast(0L), e.coerceAtMost(clip.durationMs), seg.text)
+        }
+        return ToolResult(true, "تم تفريغ ${local.size} مقطع كلام من ${asset.name}", buildJsonObject {
+            put("clip_id", clip.id)
+            put("media_id", asset.id)
+            put("language", tr.language)
+            put("text", tr.text.take(4000))
+            putJsonArray("segments") {
+                local.take(120).forEach { seg ->
+                    add(buildJsonObject {
+                        put("start_ms", seg.startMs)
+                        put("end_ms", seg.endMs)
+                        put("text", seg.text)
+                    })
+                }
+            }
+        })
+    }
+
+    private fun splitCaptionText(text: String, maxLen: Int): List<String> {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        for (w in words) {
+            when {
+                cur.isEmpty() -> cur.append(w)
+                cur.length + 1 + w.length <= maxLen -> cur.append(' ').append(w)
+                else -> {
+                    out += cur.toString()
+                    cur.setLength(0)
+                    cur.append(w)
+                }
+            }
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
+    }
+
+    override fun addCaptions(clipId: String?, mediaId: String?, language: String?, preset: String?, maxChars: Int?): ToolResult {
+        val (clip, asset) = resolveClip(clipId, mediaId)
+            ?: return ToolResult(false, "لا يوجد مقطع فيديو أو صوت")
+        if (asset.type == ClipType.IMAGE) return ToolResult(false, "المقطع المحدد صورة بلا صوت")
+        val tr = runCatching { ensureTranscript(asset, language) }.getOrElse {
+            return ToolResult(false, it.message ?: "تعذّر تفريغ الصوت")
+        }
+        val segs = tr.segments.filter { it.text.isNotBlank() }
+        if (segs.isEmpty()) return ToolResult(false, "لم يُعثر على كلام في ${asset.name}")
+
+        val maxLen = (maxChars ?: 42).coerceIn(16, 120)
+        val style = when (preset?.lowercase(Locale.US)) {
+            "subtitle" -> TextPreset.SUBTITLE
+            "lower_third" -> TextPreset.LOWER_THIRD
+            else -> TextPreset.CAPTION
+        }
+        val p = _project.value
+        val newClips = mutableListOf<TimelineClip>()
+        for (seg in segs) {
+            val sLocal = ((seg.startMs - clip.sourceStartMs) / clip.speed).roundToLong()
+            val eLocal = ((seg.endMs - clip.sourceStartMs) / clip.speed).roundToLong()
+            if (eLocal <= 0L || sLocal >= clip.durationMs) continue
+            val s = sLocal.coerceIn(0L, clip.durationMs)
+            val e = eLocal.coerceIn(0L, clip.durationMs)
+            if (e - s < 150L) continue
+            val chunks = splitCaptionText(seg.text, maxLen)
+            if (chunks.isEmpty()) continue
+            val totalChars = chunks.sumOf { it.length }.coerceAtLeast(1)
+            var cursor = s
+            for ((idx, chunk) in chunks.withIndex()) {
+                val dur = ((e - s) * chunk.length / totalChars).coerceAtLeast(350L)
+                val end = if (idx == chunks.lastIndex) e else minOf(cursor + dur, e)
+                val finalEnd = maxOf(end, cursor + 250L)
+                newClips += TimelineClip(
+                    id = TimelineEngine.uid(),
+                    projectId = p.id,
+                    type = ClipType.TEXT,
+                    trackIndex = TimelineEngine.TRACK_TEXT,
+                    startMs = clip.startMs + cursor,
+                    durationMs = (finalEnd - cursor).coerceAtLeast(250L),
+                    text = chunk,
+                    fontFamily = "caption",
+                    fontSize = style.fontSize,
+                    bold = style.bold,
+                    y = if (style == TextPreset.LOWER_THIRD) 0.78f else 0.84f,
+                    bgEnabled = false,
+                    animIn = "fade",
+                    animOut = "fade",
+                    animMs = 150L,
+                )
+                cursor += dur
+                if (cursor >= e) break
+            }
+        }
+        if (newClips.isEmpty()) return ToolResult(false, "كل الكلام خارج نطاق المقطع المحدد")
+        mutate { state ->
+            val from = clip.startMs
+            val to = clip.startMs + clip.durationMs
+            val kept = state.clips.filterNot { c ->
+                c.type == ClipType.TEXT && c.fontFamily == "caption" && c.startMs < to && c.startMs + c.durationMs > from
+            }
+            state.copy(clips = kept + newClips)
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تمت إضافة ${newClips.size} كابشن متزامن مع الكلام")
+        return ToolResult(true, "تم إنشاء ${newClips.size} كابشن متزامن مع الكلام", buildJsonObject {
+            put("caption_count", newClips.size)
+            putJsonArray("caption_clip_ids") { newClips.forEach { add(it.id) } }
+            putJsonArray("captions") {
+                newClips.take(40).forEach { c ->
+                    add(buildJsonObject {
+                        put("start_ms", c.startMs)
+                        put("duration_ms", c.durationMs)
+                        put("text", c.text)
+                    })
+                }
+            }
+        })
+    }
+
+    override fun autoCutBoring(clipId: String?, mode: String?, sensitivity: Float?): ToolResult {
+        val p = _project.value
+        val (clip, asset) = resolveClip(clipId, null) ?: return ToolResult(false, "لا يوجد مقطع فيديو")
+        if (clip.type != ClipType.VIDEO) return ToolResult(false, "هذا المقطع ليس فيديو — اختر مقطع فيديو")
+        _aiStatus.value = "جارٍ البحث عن اللقطات المملة..."
+        val analysis = MediaInspector.analyze(asset.filePath, asset.durationMs, sensitivity ?: 0.5f) { msg -> _aiStatus.value = msg }
+        if (analysis.durationMs <= 0L) return ToolResult(false, "تعذّر قراءة ${asset.name}")
+        val srcRanges = when (mode?.lowercase(Locale.US)) {
+            "silence" -> analysis.silent
+            "static" -> analysis.static
+            else -> analysis.silent + analysis.static
+        }
+        val local = srcRanges.mapNotNull { r ->
+            val s = ((r.first - clip.sourceStartMs) / clip.speed).roundToLong().coerceIn(0L, clip.durationMs)
+            val e = ((r.last + 1L - clip.sourceStartMs) / clip.speed).roundToLong().coerceIn(0L, clip.durationMs)
+            if (e - s >= 400L) s to e else null
+        }.sortedBy { it.first }
+        if (local.isEmpty()) {
+            return ToolResult(true, "لم أجد أجزاءً صامتة أو ثابتة في هذا المقطع بهذه الحساسية", buildJsonObject {
+                put("clip_id", clip.id)
+                put("silent_count", analysis.silent.size)
+                put("static_count", analysis.static.size)
+            })
+        }
+        val merged = mutableListOf<Pair<Long, Long>>()
+        for (r in local) {
+            val last = merged.lastOrNull()
+            if (last != null && r.first <= last.second + 100L) {
+                merged[merged.size - 1] = last.first to maxOf(last.second, r.second)
+            } else {
+                merged += r
+            }
+        }
+        val removed = merged.sumOf { it.second - it.first }
+        if (clip.durationMs - removed < 1200L) {
+            return ToolResult(
+                false,
+                "المقطع شبه كله صامت/ثابت (${String.format(Locale.US, "%.1f", removed / 1000.0)} ث من ${String.format(Locale.US, "%.1f", clip.durationMs / 1000.0)} ث) — لم أحذف شيئاً حتى لا يختفي المقطع",
+            )
+        }
+        val next = TimelineEngine.removeRanges(p, clip.id, merged) ?: return ToolResult(false, "تعذّر حذف النطاقات")
+        mutate { it.copy(clips = next) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        val removedText = String.format(Locale.US, "%.1f", removed / 1000.0)
+        notify("تم حذف $removedText ثانية من اللقطات المملة")
+        return ToolResult(true, "تم حذف $removedText ثانية (${merged.size} نطاق) من ${asset.name}", buildJsonObject {
+            put("clip_id", clip.id)
+            put("removed_ms", removed)
+            put("remaining_ms", clip.durationMs - removed)
+            putJsonArray("removed_ranges_local_ms") {
+                merged.forEach { r -> add(buildJsonArray { add(r.first); add(r.second) }) }
+            }
+            put("timeline_duration_ms", TimelineEngine.durationMs(_project.value))
+        })
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {

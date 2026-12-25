@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -69,6 +70,8 @@ fun SettingsScreen(
     var apiKey by remember(aiSettings.apiKey) { mutableStateOf(aiSettings.apiKey) }
     var baseUrl by remember(aiSettings.baseUrl) { mutableStateOf(aiSettings.baseUrl) }
     var model by remember(aiSettings.model) { mutableStateOf(aiSettings.model) }
+    var transcribeModel by remember(aiSettings.transcribeModel) { mutableStateOf(aiSettings.transcribeModel) }
+    var visionAuto by remember(aiSettings.visionAuto) { mutableStateOf(aiSettings.visionAuto) }
     var showKey by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
@@ -161,11 +164,47 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
+                        OutlinedTextField(
+                            value = transcribeModel,
+                            onValueChange = { transcribeModel = it },
+                            label = { Text("نموذج تفريغ الصوت (اختياري)") },
+                            placeholder = { Text(com.montagai.app.ai.MediaTranscriber.defaultModelLabel(provider)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        Text(
+                            "يُستخدم لتحويل الكلام إلى نص (الكابشنز). اتركه فارغاً للافتراضي: whisper-1 لـ OpenAI و whisper-large-v3-turbo لـ Groq. المزوّدات الأخرى تستخدم النموذج الحالي مباشرة.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("المساعد يرى الفيديو", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "إرفاق لقطات من التايملاين مع كل رسالة (يتطلب نموذجاً يدعم الصور: GPT-4o / Gemini / …).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = visionAuto, onCheckedChange = { visionAuto = it })
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PrimaryAction(
                                 "حفظ",
                                 {
-                                    onSaveAi(AiSettings(provider, apiKey, baseUrl, model))
+                                    onSaveAi(
+                                        aiSettings.copy(
+                                            provider = provider,
+                                            apiKey = apiKey,
+                                            baseUrl = baseUrl,
+                                            model = model,
+                                            transcribeModel = transcribeModel.trim(),
+                                            visionAuto = visionAuto,
+                                        ),
+                                    )
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -225,7 +264,7 @@ fun SettingsScreen(
                 SurfaceCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("عن التطبيق", style = MaterialTheme.typography.titleMedium)
-                        Text("Montage AI 2.3.0 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
+                        Text("Montage AI 2.4.0 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
                         Text("المعرّف: com.montagai.app · يعمل محلياً بالكامل بدون إنترنت")
                         Text("المشاريع تُحفظ تلقائياً في قاعدة بيانات Room، والوسائط تُنسخ إلى تخزين التطبيق الخاص.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

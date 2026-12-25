@@ -190,6 +190,51 @@ object TimelineEngine {
         return others + replacement
     }
 
+    /**
+     * Removes several local ranges from one clip in a single pass (used by the AI "cut boring parts").
+     * Ranges are local to the clip, may overlap, and are processed together so the surviving pieces
+     * keep correct source offsets. Later clips on the same track shift left to close the gaps.
+     */
+    fun removeRanges(project: EditorProject, clipId: String, rangesLocal: List<Pair<Long, Long>>): List<TimelineClip>? {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return null
+        val ranges = rangesLocal
+            .map { it.first.coerceIn(0L, clip.durationMs) to it.second.coerceIn(0L, clip.durationMs) }
+            .filter { it.second - it.first >= 100L }
+            .sortedBy { it.first }
+        if (ranges.isEmpty()) return null
+        val kept = mutableListOf<Pair<Long, Long>>()
+        var cursor = 0L
+        for (r in ranges) {
+            if (r.first > cursor) kept += cursor to r.first
+            cursor = maxOf(cursor, r.second)
+        }
+        if (cursor < clip.durationMs) kept += cursor to clip.durationMs
+        val surviving = kept.filter { it.second - it.first >= 150L }
+        if (surviving.isEmpty()) return null
+        val removedTotal = clip.durationMs - surviving.sumOf { it.second - it.first }
+        // Surviving pieces are laid out back-to-back from the clip's original start, so the
+        // removed ranges really disappear instead of leaving holes in the timeline.
+        var cursorStart = clip.startMs
+        val replacement = surviving.mapIndexed { i, (s, e) ->
+            val piece = clip.copy(
+                id = if (i == 0) clip.id else uid(),
+                startMs = cursorStart,
+                durationMs = e - s,
+                sourceStartMs = clip.sourceStartMs + (s * clip.speed).roundToLong(),
+                fadeInMs = if (i == 0) clip.fadeInMs.coerceAtMost((e - s) / 2) else 0L,
+                fadeOutMs = if (i == surviving.lastIndex) clip.fadeOutMs.coerceAtMost((e - s) / 2) else 0L,
+            )
+            cursorStart += e - s
+            piece
+        }
+        val others = project.clips.filter { it.id != clipId }.map { c ->
+            if (c.trackIndex == clip.trackIndex && c.startMs >= clip.startMs + clip.durationMs - 1L) {
+                c.copy(startMs = (c.startMs - removedTotal).coerceAtLeast(0L))
+            } else c
+        }
+        return others + replacement
+    }
+
     fun splitClip(project: EditorProject, clipId: String, atMs: Long): List<TimelineClip> {
         val clip = project.clips.firstOrNull { it.id == clipId } ?: return emptyList()
         val local = atMs - clip.startMs

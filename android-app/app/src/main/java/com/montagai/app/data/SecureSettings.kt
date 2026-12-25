@@ -45,6 +45,8 @@ class SecureSettings(context: Context) {
             baseUrl = prefs.getString(KEY_BASE_URL, provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
             model = prefs.getString(KEY_MODEL, provider.defaultModel) ?: provider.defaultModel,
             temperature = prefs.getString(KEY_TEMPERATURE, "0.3")?.toDoubleOrNull() ?: 0.3,
+            transcribeModel = prefs.getString(KEY_TRANSCRIBE_MODEL, "") ?: "",
+            visionAuto = prefs.getBoolean(KEY_VISION_AUTO, true),
         )
     }
 
@@ -55,6 +57,8 @@ class SecureSettings(context: Context) {
             .putString(KEY_BASE_URL, settings.baseUrl.trim().ifEmpty { settings.provider.defaultBaseUrl })
             .putString(KEY_MODEL, settings.model.trim().ifEmpty { settings.provider.defaultModel })
             .putString(KEY_TEMPERATURE, settings.temperature.toString())
+            .putString(KEY_TRANSCRIBE_MODEL, settings.transcribeModel.trim())
+            .putBoolean(KEY_VISION_AUTO, settings.visionAuto)
             .apply()
     }
 
@@ -68,6 +72,8 @@ class SecureSettings(context: Context) {
         private const val KEY_BASE_URL = "ai_base_url"
         private const val KEY_MODEL = "ai_model"
         private const val KEY_TEMPERATURE = "ai_temperature"
+        private const val KEY_TRANSCRIBE_MODEL = "ai_transcribe_model"
+        private const val KEY_VISION_AUTO = "ai_vision_auto"
         private const val KEY_LAST_PROJECT = "last_project_id"
         private const val KEY_EXPORT_RES = "export_resolution"
         private const val KEY_EXPORT_FPS = "export_fps"

@@ -2,6 +2,8 @@ package com.montagai.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +41,7 @@ import com.montagai.app.data.ChatMessage
 import com.montagai.app.ui.theme.Ink700
 import com.montagai.app.ui.theme.Violet500
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiChatPanel(
     messages: List<ChatMessage>,
@@ -82,10 +86,27 @@ fun AiChatPanel(
                         Column(Modifier.padding(16.dp)) {
                             Text("مرحباً! أنا مخرجك الذكي 🎬", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "اطلب مني إنشاء مونتاج، إضافة نصوص وترجمات، تطبيق فلاتر سينمائية، تقسيم المقاطع على الإيقاع، أو تعديل أي عنصر في التايملاين — سأنفّذها مباشرة على مشروعك المحلي.",
+                                "أنا أشوف الفيديو وأسمع الكلام: أسوي كابشنز متزامنة، أقص اللقطات الصامتة أو الثابتة المملة، أحلل الحركة والصوت، وأنفّذ أي تعديل على التايملاين مباشرة.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(10.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                            ) {
+                                listOf(
+                                    "سويلي كابشنز من الكلام",
+                                    "قصقص اللقطات المملة",
+                                    "شوف الفيديو وحلّله",
+                                    "لخّص لي الفيديو",
+                                ).forEach { prompt ->
+                                    AssistChip(
+                                        onClick = { if (!busy) onSend(prompt) },
+                                        label = { Text(prompt, style = MaterialTheme.typography.labelMedium) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -121,7 +142,7 @@ fun AiChatPanel(
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text("اكتب طلبك للمونتاج...") },
+                placeholder = { Text("مثلاً: سويلي كابشنز، قصقص اللقطات المملة...") },
                 modifier = Modifier.weight(1f),
                 maxLines = 3,
             )

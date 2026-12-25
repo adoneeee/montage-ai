@@ -208,6 +208,10 @@ data class AiSettings(
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
     val model: String = AiProvider.OPENAI.defaultModel,
     val temperature: Double = 0.3,
+    /** Optional override for the speech-to-text model (empty = provider default, e.g. whisper-1). */
+    val transcribeModel: String = "",
+    /** Attach a storyboard of the timeline to every request so the model can actually see the video. */
+    val visionAuto: Boolean = true,
 )
 
 data class ChatMessage(
