@@ -64,21 +64,17 @@ import com.montagai.app.data.EditorProject
 import com.montagai.app.data.MediaAsset
 import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.TimelineEngine
-import com.montagai.app.ui.theme.Cyan400
-import com.montagai.app.ui.theme.Ink600
-import com.montagai.app.ui.theme.Ink700
-import com.montagai.app.ui.theme.Rose400
-import com.montagai.app.ui.theme.Violet400
+import com.montagai.app.ui.theme.Ios
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-private val TL_BG = Color(0xFF0D0E14)
-private val TL_LANE = Color(0xFF1B1C27)
-private val TL_RULER_TEXT = Color(0xFFB9BDD0)
-private val TL_DOT = Color(0xFF6B7088)
+private val TL_BG = Ios.Bg
+private val TL_LANE = Ios.Bg2
+private val TL_RULER_TEXT = Ios.Label2
+private val TL_DOT = Ios.Label3
 
 private const val RULER_H = 24f
 private const val MAIN_TOP = 28f
@@ -198,7 +194,7 @@ fun TimelineView(
                         }
                         val stepPx = stepMs / 1000f * pxPerSecPx
                         // thin baseline
-                        drawLine(Color(0xFF232532), Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+                        drawLine(Ios.Separator.copy(alpha = 0.6f), Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
                         var t = 0L
                         while (t <= duration + stepMs && stepPx > 4f) {
                             val x = centerX + t / 1000f * pxPerSecPx
@@ -268,12 +264,12 @@ fun TimelineView(
                         Modifier
                             .offset(x = with(density) { plusXPx.toDp() }, y = (MAIN_TOP + (MAIN_H - 34f) / 2f).dp)
                             .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFFF4F5FA))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Ios.AccentFill)
                             .clickable { onAdd() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("+", color = Color(0xFF111111), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("+", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     }
 
                     // ---- Overlay track (text / sticker / shape / drawing) ----
@@ -339,7 +335,7 @@ fun TimelineView(
             Row(
                 Modifier
                     .align(Alignment.TopStart)
-                    .background(TL_BG.copy(alpha = 0.92f), RoundedCornerShape(bottomEnd = 8.dp))
+                    .background(Ios.Bg2.copy(alpha = 0.92f), RoundedCornerShape(bottomEnd = 10.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -389,13 +385,13 @@ private fun ClipBlock(
     }
 
     val baseColor = when (clip.type) {
-        ClipType.VIDEO -> Violet400
-        ClipType.IMAGE -> Cyan400
-        ClipType.AUDIO -> Color(0xFF3BB273)
-        ClipType.TEXT -> Rose400
-        ClipType.STICKER -> Color(0xFFFFB85C)
+        ClipType.VIDEO -> Ios.Accent
+        ClipType.IMAGE -> Ios.Teal
+        ClipType.AUDIO -> Ios.Green
+        ClipType.TEXT -> Ios.Pink
+        ClipType.STICKER -> Ios.Orange
         ClipType.SHAPE -> Color(clip.textColor.toInt() or 0xFF000000.toInt())
-        ClipType.DRAW -> Color(0xFF4CD4E8)
+        ClipType.DRAW -> Ios.Teal
     }
 
     val shape = RoundedCornerShape(8.dp)

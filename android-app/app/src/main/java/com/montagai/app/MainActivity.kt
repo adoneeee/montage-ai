@@ -7,22 +7,29 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.montagai.app.ui.EditorScreen
 import com.montagai.app.ui.HomeScreen
 import com.montagai.app.ui.SettingsScreen
+import com.montagai.app.ui.theme.Ios
 import com.montagai.app.ui.theme.MontageTheme
+import com.montagai.app.ui.theme.liquidGlass
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -120,8 +127,16 @@ private fun MontageApp(onPickMedia: (callback: (List<Uri>) -> Unit) -> Unit) {
         hostState = snackbar,
         modifier = androidx.compose.ui.Modifier
             .align(androidx.compose.ui.Alignment.BottomCenter)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    )
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+    ) { data ->
+        Box(
+            Modifier
+                .liquidGlass(RoundedCornerShape(22.dp), strong = true)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+        ) {
+            Text(data.visuals.message, color = Ios.Label, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     }
 }
 

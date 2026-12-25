@@ -15,10 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -33,13 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.montagai.app.data.ClipType
 import com.montagai.app.data.FilterPreset
 import com.montagai.app.data.ShapeKind
 import com.montagai.app.data.TextAnimation
 import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.TimelineEngine
+import com.montagai.app.ui.theme.Ios
 import kotlin.math.roundToLong
 
 val EDITOR_COLORS: List<Pair<String, Long>> = listOf(
@@ -55,7 +52,6 @@ val EDITOR_COLORS: List<Pair<String, Long>> = listOf(
     "سماوي" to 0xFF32ADE6L,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InspectorPanel(
     clip: TimelineClip,
@@ -68,20 +64,19 @@ fun InspectorPanel(
     onCutRange: (Long, Long, Boolean) -> Unit,
     onPreview: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("خصائص المقطع", style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             "${clipTypeLabel(clip.type)} · ${formatTime(clip.startMs)} → ${formatTime(clip.startMs + clip.durationMs)}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Ios.Label2,
         )
 
         if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER) {
-            OutlinedTextField(
+            IosTextField(
                 value = clip.text,
                 onValueChange = { onUpdate(clip.copy(text = it)) },
-                label = { Text("المحتوى") },
                 modifier = Modifier.fillMaxWidth(),
+                placeholder = "المحتوى",
                 minLines = 1,
                 maxLines = 3,
             )
@@ -92,7 +87,7 @@ fun InspectorPanel(
                 GhostAction("عنوان", { onUpdate(clip.copy(fontSize = 96, y = 0.42f, bold = true)) }, Modifier.weight(1f))
                 GhostAction("ترجمة", { onUpdate(clip.copy(fontSize = 44, y = 0.84f, bold = true, bgEnabled = true)) }, Modifier.weight(1f))
             }
-            Text("لون النص", style = MaterialTheme.typography.bodySmall)
+            Text("لون النص", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
             ColorRow(selected = clip.textColor, onPick = { onUpdate(clip.copy(textColor = it)) })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostAction(
@@ -109,46 +104,40 @@ fun InspectorPanel(
         }
 
         if (clip.type == ClipType.SHAPE) {
-            Text("نوع الشكل", style = MaterialTheme.typography.bodySmall)
+            Text("نوع الشكل", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(ShapeKind.entries) { k ->
-                    FilterChip(
-                        selected = ShapeKind.from(clip.shape) == k,
-                        onClick = { onUpdate(clip.copy(shape = k.key, text = k.label)) },
-                        label = { Text("${k.glyph} ${k.label}", fontSize = 11.sp) },
-                    )
+                    IosChip("${k.glyph} ${k.label}", selected = ShapeKind.from(clip.shape) == k) {
+                        onUpdate(clip.copy(shape = k.key, text = k.label))
+                    }
                 }
             }
-            Text("لون الشكل", style = MaterialTheme.typography.bodySmall)
+            Text("لون الشكل", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
             ColorRow(selected = clip.textColor, onPick = { onUpdate(clip.copy(textColor = it)) })
         }
 
         if (clip.type == ClipType.TEXT || clip.type == ClipType.STICKER || clip.type == ClipType.SHAPE || clip.type == ClipType.DRAW) {
             Spacer(Modifier.height(2.dp))
-            Text("حركة الدخول", style = MaterialTheme.typography.titleSmall)
+            SectionTitle("حركة الدخول")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(TextAnimation.entranceOptions) { a ->
-                    FilterChip(
-                        selected = TextAnimation.from(clip.animIn) == a,
-                        onClick = { onUpdate(clip.copy(animIn = a.key)) },
-                        label = { Text(a.label, fontSize = 11.sp) },
-                    )
+                    IosChip(a.label, selected = TextAnimation.from(clip.animIn) == a) {
+                        onUpdate(clip.copy(animIn = a.key))
+                    }
                 }
             }
-            Text("حركة الخروج", style = MaterialTheme.typography.titleSmall)
+            SectionTitle("حركة الخروج")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(TextAnimation.exitOptions) { a ->
-                    FilterChip(
-                        selected = TextAnimation.from(clip.animOut) == a,
-                        onClick = { onUpdate(clip.copy(animOut = a.key)) },
-                        label = { Text(a.label, fontSize = 11.sp) },
-                    )
+                    IosChip(a.label, selected = TextAnimation.from(clip.animOut) == a) {
+                        onUpdate(clip.copy(animOut = a.key))
+                    }
                 }
             }
             SliderRow("مدة الحركة (ث)", clip.animMs / 1000f, 0.2f, 2f) {
                 onUpdate(clip.copy(animMs = (it * 1000).roundToLong()))
             }
-            GhostAction("▶ معاينة الحركة", onPreview, Modifier.fillMaxWidth())
+            SecondaryAction("▶ معاينة الحركة", onPreview, Modifier.fillMaxWidth())
         }
 
         SliderRow("الموضع الأفقي X", clip.x, 0f, 1f) { onUpdate(clip.copy(x = it)) }
@@ -170,25 +159,21 @@ fun InspectorPanel(
         }
 
         if (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE) {
-            Text("الفلتر", style = MaterialTheme.typography.bodySmall)
+            Text("الفلتر", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(FilterPreset.entries) { f ->
-                    FilterChip(
-                        selected = clip.filter == f,
-                        onClick = { onUpdate(clip.copy(filter = f)) },
-                        label = { Text(f.label) },
-                    )
+                    IosChip(f.label, selected = clip.filter == f) { onUpdate(clip.copy(filter = f)) }
                 }
             }
         }
 
         // ---------- CapCut-style cut: pick a range inside the clip ----------
         Spacer(Modifier.height(6.dp))
-        Text("قص المقطع (من جزء إلى جزء)", style = MaterialTheme.typography.titleSmall)
+        SectionTitle("قص المقطع (من جزء إلى جزء)")
         Text(
             "اسحب النطاق: «اقتصاص» يُبقي الجزء المحدد فقط، و«حذف النطاق» يقطع الجزء ويُغلق الفراغ مثل CapCut.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Ios.Label2,
         )
         val durationSec = (clip.durationMs / 1000f).coerceAtLeast(0.2f)
         var fromSec by remember(clip.id) { mutableFloatStateOf(0f) }
@@ -205,12 +190,13 @@ fun InspectorPanel(
                 toSec = range.endInclusive.coerceIn(fromSec, durationSec)
             },
             valueRange = 0f..durationSec,
+            colors = iosSliderColors(),
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
             "${formatTime((fromSec * 1000).toLong())} → ${formatTime((toSec * 1000).toLong())}  (المدة ${formatTime(((toSec - fromSec) * 1000).toLong())})",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.secondary,
+            color = Ios.AccentText,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostAction(
@@ -224,12 +210,13 @@ fun InspectorPanel(
                 { onCutRange((fromSec * 1000).toLong(), (toSec * 1000).toLong(), true) },
                 Modifier.weight(1f),
                 enabled = toSec - fromSec >= 0.15f,
+                destructive = true,
             )
         }
         Text(
             "تلميح: يمكنك أيضاً سحب الحافة البيضاء لأي مقطع في التايملاين للقص المباشر.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Ios.Label2,
         )
 
         Spacer(Modifier.height(4.dp))
@@ -240,10 +227,10 @@ fun InspectorPanel(
                 onAddKeyframe(mapOf("x" to clip.x, "y" to clip.y, "scale" to clip.scale, "rotation" to clip.rotation, "opacity" to clip.opacity))
             }, Modifier.weight(1f))
         }
-        GhostAction("حذف المقطع", onDelete, Modifier.fillMaxWidth())
+        GhostAction("حذف المقطع", onDelete, Modifier.fillMaxWidth(), destructive = true)
         val kfCount = TimelineEngine.parseKeyframes(clip.keyframesJson).size
         if (kfCount > 0) {
-            Text("$kfCount إطار مفتاحي", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            Text("$kfCount إطار مفتاحي", style = MaterialTheme.typography.bodySmall, color = Ios.AccentText)
         }
     }
 }
@@ -254,14 +241,16 @@ fun ColorRow(selected: Long, onPick: (Long) -> Unit) {
         items(EDITOR_COLORS) { (_, color) ->
             Box(
                 Modifier
-                    .size(30.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(Color(color))
                     .border(
-                        width = if (selected == color) 3.dp else 1.dp,
-                        color = if (selected == color) Color.White else Color(0xFF3A3D52),
+                        width = if (selected == color) 2.dp else 1.dp,
+                        color = if (selected == color) Ios.Label else Ios.Hairline,
                         shape = CircleShape,
                     )
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .background(Color(color))
                     .clickable { onPick(color) },
             )
         }
@@ -270,6 +259,16 @@ fun ColorRow(selected: Long, onPick: (Long) -> Unit) {
 
 @Composable
 private fun SliderRow(label: String, value: Float, from: Float, to: Float, onChange: (Float) -> Unit) {
-    Text("$label: ${"%.2f".format(value)}", style = MaterialTheme.typography.bodySmall)
-    Slider(value = value.coerceIn(from, to), onValueChange = onChange, valueRange = from..to)
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Ios.Label2, modifier = Modifier.weight(1f))
+            Text("%.2f".format(value), style = MaterialTheme.typography.bodySmall, color = Ios.Label)
+        }
+        Slider(
+            value = value.coerceIn(from, to),
+            onValueChange = onChange,
+            valueRange = from..to,
+            colors = iosSliderColors(),
+        )
+    }
 }

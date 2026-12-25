@@ -60,12 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.montagai.app.data.DrawStroke
 import com.montagai.app.editor.DrawRenderer
-import com.montagai.app.ui.theme.Ink600
-import com.montagai.app.ui.theme.Ink700
-import com.montagai.app.ui.theme.Rose400
-import com.montagai.app.ui.theme.TextPrimary
-import com.montagai.app.ui.theme.TextSecondary
-import com.montagai.app.ui.theme.Violet400
+import com.montagai.app.ui.theme.Ios
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -101,15 +96,15 @@ fun DrawTab(
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF4CD4E8).copy(alpha = 0.18f)),
+                    Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Ios.Accent.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center,
-                ) { Text("✎", fontSize = 20.sp, color = Color(0xFF4CD4E8)) }
+                ) { Text("✎", fontSize = 20.sp, color = Ios.AccentText) }
                 Column(Modifier.weight(1f)) {
-                    Text("الرسم على الفيديو", style = MaterialTheme.typography.titleSmall)
+                    Text("الرسم على الفيديو", style = MaterialTheme.typography.titleSmall, color = Ios.Label)
                     Text(
                         "قلم، نيون، قلم عريض، منقّط وسهم — مع ممحاة وألوان وحجم وشفافية. ارسم فوق إطار الفيديو ثم أضف الرسم للتايملاين.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Ios.Label2,
                     )
                 }
             }
@@ -125,10 +120,10 @@ fun DrawTab(
         item { DrawColorRow(color) { color = it; eraser = false } }
         item {
             Column {
-                Text("الحجم ${(width * 1000).toInt()}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                Slider(value = width, onValueChange = { width = it }, valueRange = 0.004f..0.08f)
-                Text("الشفافية ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.15f..1f)
+                Text("الحجم ${(width * 1000).toInt()}", style = MaterialTheme.typography.labelSmall, color = Ios.Label2)
+                Slider(value = width, onValueChange = { width = it }, valueRange = 0.004f..0.08f, colors = iosSliderColors())
+                Text("الشفافية ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = Ios.Label2)
+                Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.15f..1f, colors = iosSliderColors())
             }
         }
         item {
@@ -138,7 +133,7 @@ fun DrawTab(
             Text(
                 "الرسم يُضاف كمقطع شفاف فوق الفيديو عند مؤشر الوقت الحالي — تقدر تنقله وتكرره وتغيّر مدته من التايملاين، ويظهر في المعاينة والتصدير.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Ios.Label2,
             )
         }
     }
@@ -182,12 +177,12 @@ private fun BrushTile(
             Modifier
                 .fillMaxWidth()
                 .height(tileH)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (selected) Color(0xFF2C2F42) else Ink700)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) Ios.Accent.copy(alpha = 0.22f) else Ios.Bg3)
                 .border(
                     if (selected) 2.dp else 1.dp,
-                    if (selected) Violet400 else Color(0xFF383C54),
-                    RoundedCornerShape(10.dp),
+                    if (selected) Ios.Accent else Ios.Hairline,
+                    RoundedCornerShape(12.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -204,7 +199,7 @@ private fun BrushTile(
                 drawIntoCanvas { c -> DrawRenderer.draw(c.nativeCanvas, sample, size.width, size.height) }
             }
         }
-        Text(label, fontSize = 9.sp, color = if (selected) TextPrimary else TextSecondary, maxLines = 1)
+        Text(label, fontSize = 10.sp, color = if (selected) Ios.Label else Ios.Label2, maxLines = 1)
     }
 }
 
@@ -221,18 +216,18 @@ private fun EraserTile(selected: Boolean, compact: Boolean = false, onClick: () 
             Modifier
                 .fillMaxWidth()
                 .height(tileH)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (selected) Color(0xFF3A2230) else Ink700)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) Ios.Red.copy(alpha = 0.20f) else Ios.Bg3)
                 .border(
                     if (selected) 2.dp else 1.dp,
-                    if (selected) Rose400 else Color(0xFF383C54),
-                    RoundedCornerShape(10.dp),
+                    if (selected) Ios.Red else Ios.Hairline,
+                    RoundedCornerShape(12.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Text("⌫", color = if (selected) Rose400 else TextPrimary, fontSize = 18.sp)
+            Text("⌫", color = if (selected) Ios.Red else Ios.Label, fontSize = 18.sp)
         }
-        Text("ممحاة", fontSize = 9.sp, color = if (selected) TextPrimary else TextSecondary, maxLines = 1)
+        Text("ممحاة", fontSize = 10.sp, color = if (selected) Ios.Label else Ios.Label2, maxLines = 1)
     }
 }
 
@@ -246,7 +241,7 @@ private fun DrawColorRow(color: Long, onPick: (Long) -> Unit) {
                     .clip(CircleShape)
                     .border(
                         width = if (color == c) 2.dp else 1.dp,
-                        color = if (color == c) Color.White else Color(0xFF44485E),
+                        color = if (color == c) Ios.Label else Ios.Hairline,
                         shape = CircleShape,
                     )
                     .padding(3.dp)
@@ -286,16 +281,17 @@ private fun DrawCanvasDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0B10)) {
+        Surface(Modifier.fillMaxSize(), color = Ios.Bg) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) { Text("إلغاء") }
+                    TextButton(onClick = onDismiss) { Text("إلغاء", color = Ios.Accent) }
                     Text(
                         "ارسم بإصبعك على الفيديو",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Ios.Label,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
@@ -312,8 +308,8 @@ private fun DrawCanvasDialog(
                     Box(
                         Modifier
                             .aspectRatio(aspectRatio.coerceIn(0.4f, 2.4f))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF14151D))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Ios.Bg2)
                             .onSizeChanged { canvasSize = it }
                             .pointerInput(style, color, width, opacity, eraser, canvasSize) {
                                 detectDragGestures(
@@ -375,8 +371,9 @@ private fun DrawCanvasDialog(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF111219))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(Ios.Bg2)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -392,17 +389,17 @@ private fun DrawCanvasDialog(
                     }
                     DrawColorRow(color) { color = it; eraser = false }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("الحجم", fontSize = 11.sp, color = TextSecondary, modifier = Modifier.width(46.dp))
-                        Slider(value = width, onValueChange = { width = it }, valueRange = 0.004f..0.08f, modifier = Modifier.weight(1f))
+                        Text("الحجم", fontSize = 12.sp, color = Ios.Label2, modifier = Modifier.width(50.dp))
+                        Slider(value = width, onValueChange = { width = it }, valueRange = 0.004f..0.08f, colors = iosSliderColors(), modifier = Modifier.weight(1f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("الشفافية", fontSize = 11.sp, color = TextSecondary, modifier = Modifier.width(46.dp))
-                        Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.15f..1f, modifier = Modifier.weight(1f))
+                        Text("الشفافية", fontSize = 12.sp, color = Ios.Label2, modifier = Modifier.width(50.dp))
+                        Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.15f..1f, colors = iosSliderColors(), modifier = Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         GhostAction("تراجع", { strokes.removeLastOrNull(); active = null }, Modifier.weight(1f))
                         GhostAction("مسح الكل", { strokes.clear(); active = null }, Modifier.weight(1f))
-                        Text("${strokes.size} لمسة", fontSize = 11.sp, color = TextSecondary)
+                        Text("${strokes.size} لمسة", fontSize = 12.sp, color = Ios.Label2)
                     }
                 }
             }

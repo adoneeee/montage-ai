@@ -4,9 +4,11 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +16,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,6 +32,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -39,21 +47,11 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,17 +86,13 @@ import com.montagai.app.data.TextPreset
 import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.ExportState
 import com.montagai.app.editor.TimelineEngine
-import com.montagai.app.ui.theme.Ink600
-import com.montagai.app.ui.theme.Ink700
-import com.montagai.app.ui.theme.Ink800
-import com.montagai.app.ui.theme.Rose400
-import com.montagai.app.ui.theme.TextPrimary
-import com.montagai.app.ui.theme.TextSecondary
-import com.montagai.app.ui.theme.Violet400
+import com.montagai.app.ui.theme.GlassIconButton
+import com.montagai.app.ui.theme.GlassSurface
+import com.montagai.app.ui.theme.Ios
+import com.montagai.app.ui.theme.liquidGlass
 import java.io.File
 import kotlin.math.roundToLong
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
     vm: EditorViewModel,
@@ -136,53 +130,51 @@ fun EditorScreen(
         vm.preview.setComposition(project, exportSettings)
     }
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Text(
-                        project.name,
-                        maxLines = 1,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { renameText = project.name; showRename = true },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع للمشاريع")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { vm.undo() }, enabled = canUndo, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "تراجع")
-                    }
-                    IconButton(onClick = { vm.redo() }, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "إعادة")
-                    }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "الإعدادات")
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Ink800),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // WYSIWYG native preview (no HTML, no WebView) — takes the biggest share of the screen
-            // above the timeline, with the video letterboxed at the project's real aspect ratio.
+    Box(Modifier.fillMaxSize().background(Ios.Bg)) {
+        Column(Modifier.fillMaxSize()) {
+            // ---------- Floating glass navigation bar ----------
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassIconButton(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع للمشاريع", onClick = onBack)
+                Text(
+                    project.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Ios.Label,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { renameText = project.name; showRename = true }
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+                GlassIconButton(Icons.AutoMirrored.Outlined.Undo, contentDescription = "تراجع", onClick = { vm.undo() }, enabled = canUndo)
+                GlassIconButton(Icons.AutoMirrored.Outlined.Redo, contentDescription = "إعادة", onClick = { vm.redo() })
+                GlassIconButton(Icons.Outlined.Settings, contentDescription = "الإعدادات", onClick = onOpenSettings)
+            }
+
+            // ---------- WYSIWYG native preview (no HTML, no WebView) ----------
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.46f)
-                    .background(Color.Black),
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black)
+                    .border(1.dp, Ios.Hairline, RoundedCornerShape(22.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 val ratio = out.width.toFloat() / out.height
                 Box(
                     modifier = Modifier
                         .aspectRatio(ratio)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF050507)),
                 ) {
                     // Recreate the SurfaceView when the output size changes so its buffer matches the composition.
@@ -211,87 +203,108 @@ fun EditorScreen(
                     }
                 }
                 previewError?.let { err ->
-                    Column(
-                        Modifier
+                    GlassSurface(
+                        modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .background(Color(0xCC1A0A12))
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        strong = true,
                     ) {
-                        Text(
-                            err,
-                            color = Rose400,
-                            fontSize = 10.sp,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(
+                                err,
+                                color = Ios.Red,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 "إعادة المحاولة",
-                                color = Violet400,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { vm.preview.retry(project, exportSettings) },
+                                color = Ios.AccentText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { vm.preview.retry(project, exportSettings) }
+                                    .padding(vertical = 4.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Transport / time bar above the timeline (play + time + zoom), like CapCut
+            // ---------- Transport / time bar above the timeline ----------
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .background(Ink700)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(CircleShape, elevated = false)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { vm.preview.playPause() }, modifier = Modifier.size(42.dp)) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Ios.AccentFill)
+                        .clickable { vm.preview.playPause() },
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                         contentDescription = if (playing) "إيقاف مؤقت" else "تشغيل",
-                        tint = Violet400,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    "${formatTime(position)} / ${formatTime(totalMs)}",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
+                    formatTime(position),
+                    color = Ios.Label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+                Text(
+                    " / ${formatTime(totalMs)}",
+                    color = Ios.Label2,
                     fontSize = 13.sp,
                 )
                 Spacer(Modifier.weight(1f))
                 ZoomButton("−") { zoom = (zoom - 20f).coerceIn(30f, 300f) }
-                Text("${zoom.toInt()}", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 5.dp))
+                Text(
+                    "${zoom.toInt()}",
+                    color = Ios.Label2,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
                 ZoomButton("+") { zoom = (zoom + 20f).coerceIn(30f, 300f) }
             }
 
-            // Quick actions for the selected clip (split / duplicate / delete / details)
+            // ---------- Quick actions for the selected clip ----------
             if (selected != null) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .background(Ink800)
-                        .padding(horizontal = 6.dp),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         "${clipTypeLabel(selected!!.type)} · ${formatTime(selected!!.durationMs)}",
-                        color = TextSecondary,
-                        fontSize = 10.sp,
+                        color = Ios.Label2,
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
-                        modifier = Modifier.weight(1f),
                     )
-                    ChipAction("قص عند المؤشر") { vm.splitAtPlayhead(selectedId, position) }
-                    ChipAction("تكرار") { selectedId?.let { vm.duplicateClipUi(it) } }
-                    ChipAction("حذف") { selectedId?.let { vm.deleteClipUi(it); showInspector = false } }
-                    ChipAction("تفاصيل", active = true) { showInspector = true }
+                    IosChip("قص عند المؤشر", selected = false) { vm.splitAtPlayhead(selectedId, position) }
+                    IosChip("تكرار", selected = false) { selectedId?.let { vm.duplicateClipUi(it) } }
+                    IosChip("حذف", selected = false) { selectedId?.let { vm.deleteClipUi(it); showInspector = false } }
+                    IosChip("تفاصيل", selected = true) { showInspector = true }
                 }
             }
 
-            // Time ruler + tracks share one horizontal scroll; the time bar sits right above it
+            // ---------- Time ruler + tracks share one horizontal scroll ----------
             TimelineView(
                 project = project,
                 playheadMs = position,
@@ -305,19 +318,22 @@ fun EditorScreen(
                 onAdd = { tab = 0 },
             )
 
-            // Bottom workspace: tabs and all add/edit controls live INSIDE the panel
-            Column(Modifier.weight(0.54f).fillMaxWidth().background(Ink800)) {
+            // ---------- Bottom workspace sheet: tabs + all controls live INSIDE ----------
+            Column(
+                Modifier
+                    .weight(0.54f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Ios.Bg2),
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { IosGrabber() }
                 val tabs = listOf("وسائط", "نصوص", "رسم", "تأثيرات", "قوالب", "AI", "تصدير")
-                TabRow(selectedTabIndex = tab, containerColor = Ink800, contentColor = Violet400) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = tab == index,
-                            onClick = { tab = index; showInspector = false },
-                            text = { Text(title, fontSize = 10.sp, maxLines = 1, fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal) },
-                            unselectedContentColor = TextSecondary,
-                        )
-                    }
-                }
+                IosSegmentedControl(
+                    options = tabs,
+                    selectedIndex = tab,
+                    onSelect = { tab = it; showInspector = false },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (tab) {
                         0 -> MediaTab(
@@ -388,24 +404,32 @@ fun EditorScreen(
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(Color(0xCC08080C))
+                                .background(Color(0x99000000))
                                 .clickable { showInspector = false },
                         )
                         Column(
                             Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(360.dp)
-                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                                .background(Ink800),
+                                .heightIn(max = 480.dp)
+                                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                                .background(Ios.Bg2)
+                                .border(1.dp, Ios.Hairline, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("تفاصيل المقطع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { showInspector = false }, modifier = Modifier.size(44.dp)) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "إغلاق")
+                            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { IosGrabber() }
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("تفاصيل المقطع", style = MaterialTheme.typography.titleLarge, color = Ios.Label, modifier = Modifier.weight(1f))
+                                Box(
+                                    Modifier.size(36.dp).clip(CircleShape).background(Ios.Fill2).clickable { showInspector = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "إغلاق", tint = Ios.Label, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            LazyColumn(Modifier.weight(1f)) {
+                            LazyColumn(Modifier.fillMaxWidth()) {
                                 item {
                                     InspectorPanel(
                                         clip = sel,
@@ -423,6 +447,7 @@ fun EditorScreen(
                         }
                     }
                 }
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
     }
@@ -430,14 +455,24 @@ fun EditorScreen(
     if (showRename) {
         AlertDialog(
             onDismissRequest = { showRename = false },
-            title = { Text("اسم المشروع") },
+            containerColor = Ios.Bg3,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("اسم المشروع", style = MaterialTheme.typography.titleMedium, color = Ios.Label) },
             text = {
-                OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("اكتب الاسم") }, singleLine = true)
+                IosTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "اكتب الاسم",
+                    singleLine = true,
+                )
             },
             confirmButton = {
                 PrimaryAction("حفظ", { vm.renameProject(renameText); showRename = false })
             },
-            dismissButton = { TextButton(onClick = { showRename = false }) { Text("إلغاء") } },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) { Text("إلغاء", color = Ios.Accent) }
+            },
         )
     }
 }
@@ -456,28 +491,13 @@ internal fun clipTypeLabel(type: ClipType): String = when (type) {
 private fun ZoomButton(label: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Ink600)
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(Ios.Fill2)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun ChipAction(text: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Violet400.copy(alpha = 0.22f) else Ink600)
-            .border(0.6.dp, if (active) Violet400 else Color(0xFF33374A), RoundedCornerShape(8.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontSize = 10.sp, color = if (active) Violet400 else TextPrimary, maxLines = 1)
+        Text(label, color = Ios.Label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -488,17 +508,25 @@ private fun MediaTab(
     onAddMedia: (String) -> Unit,
     onAddAll: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("مكتبة الوسائط (${project.media.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = onAddAll, enabled = project.media.isNotEmpty()) { Text("الكل +", fontSize = 12.sp) }
+            Text(
+                "مكتبة الوسائط (${project.media.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = Ios.Label,
+                modifier = Modifier.weight(1f),
+            )
+            if (project.media.isNotEmpty()) {
+                TextButton(onClick = onAddAll) { Text("الكل +", fontSize = 13.sp, color = Ios.Accent) }
+            }
             SmallAddAction("+ استيراد", onPick)
         }
         Spacer(Modifier.height(4.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 12.dp),
         ) {
             items(project.media, key = { it.id }) { asset ->
                 MediaTile(asset, onClick = { onAddMedia(asset.id) })
@@ -509,28 +537,39 @@ private fun MediaTab(
 
 @Composable
 private fun MediaTile(asset: MediaAsset, onClick: () -> Unit) {
-    SurfaceCard(modifier = Modifier.clickable { onClick() }, color = Ink700) {
-        Column {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(72.dp)
-                    .background(Ink600),
-                contentAlignment = Alignment.Center,
-            ) {
-                when (asset.type) {
-                    ClipType.IMAGE -> AsyncImage(
-                        model = File(asset.filePath),
-                        contentDescription = asset.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    ClipType.AUDIO -> Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = Violet400)
-                    else -> VideoThumb(asset.filePath, asset.name)
-                }
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Ios.Bg3)
+            .border(1.dp, Ios.Hairline, RoundedCornerShape(16.dp))
+            .clickable { onClick() },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+                .background(Ios.Bg4),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (asset.type) {
+                ClipType.IMAGE -> AsyncImage(
+                    model = File(asset.filePath),
+                    contentDescription = asset.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                ClipType.AUDIO -> Icon(Icons.Outlined.AudioFile, contentDescription = null, tint = Ios.Green)
+                else -> VideoThumb(asset.filePath, asset.name)
             }
-            Text(asset.name, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(5.dp))
         }
+        Text(
+            asset.name,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelSmall,
+            color = Ios.Label,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
     }
 }
 
@@ -546,9 +585,9 @@ private fun VideoThumb(path: String, name: String) {
     }
     DisposableEffect(bmp) { onDispose { bmp?.recycle() } }
     if (bmp != null) {
-        androidx.compose.foundation.Image(bitmap = bmp.asImageBitmap(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Image(bitmap = bmp.asImageBitmap(), contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     } else {
-        Icon(Icons.Outlined.VideoFile, contentDescription = name, tint = Violet400)
+        Icon(Icons.Outlined.VideoFile, contentDescription = name, tint = Ios.Accent)
     }
 }
 
@@ -571,15 +610,16 @@ private fun TextTab(
         0xFFFF7043L to "برتقالي",
     )
     LazyColumn(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 12.dp),
     ) {
         item {
-            OutlinedTextField(
+            IosTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("اكتب النص أو الترجمة...") },
                 modifier = Modifier.fillMaxWidth(),
+                placeholder = "اكتب النص أو الترجمة...",
                 minLines = 1,
                 maxLines = 2,
             )
@@ -587,59 +627,63 @@ private fun TextTab(
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TextPreset.entries) { p ->
-                    SecondaryAction(p.label, { onAddText(text.ifBlank { p.label }, p) })
+                    IosChip(p.label, selected = false) { onAddText(text.ifBlank { p.label }, p) }
                 }
             }
         }
-        item { Text("أشكال هندسية (تُضاف فوق الفيديو)", style = MaterialTheme.typography.titleSmall) }
+        item { SectionTitle("أشكال هندسية (تُضاف فوق الفيديو)") }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(shapeColors) { (color, name) ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shapeColors) { (color, _) ->
+                    val selectedColor = shapeColor == color
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(Color(color))
+                            .size(34.dp)
+                            .clip(CircleShape)
                             .border(
-                                width = if (shapeColor == color) 2.dp else 1.dp,
-                                color = if (shapeColor == color) Violet400 else Color(0xFF44485E),
-                                shape = RoundedCornerShape(15.dp),
+                                width = if (selectedColor) 2.dp else 1.dp,
+                                color = if (selectedColor) Ios.Label else Ios.Hairline,
+                                shape = CircleShape,
                             )
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(Color(color))
                             .clickable { shapeColor = color },
                     )
                 }
             }
         }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ShapeKind.entries) { kind ->
                     Column(
                         Modifier
-                            .width(62.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Ink700)
+                            .width(64.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ios.Bg3)
                             .clickable { onAddShape(kind, shapeColor) }
-                            .padding(vertical = 7.dp),
+                            .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(kind.glyph, color = Color(shapeColor), fontSize = 20.sp)
-                        Text(kind.label, color = TextSecondary, fontSize = 9.sp, maxLines = 1)
+                        Text(kind.glyph, color = Color(shapeColor), fontSize = 22.sp)
+                        Text(kind.label, color = Ios.Label2, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
             }
         }
-        item { Text("ملصقات سريعة", style = MaterialTheme.typography.titleSmall) }
+        item { SectionTitle("ملصقات سريعة") }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("✨", "🔥", "❤️", "🎬", "⭐", "🎉", "🚀", "💡", "👏", "💯")) { emoji ->
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Ink700)
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ios.Bg3)
                             .clickable { onAddSticker(emoji) },
                         contentAlignment = Alignment.Center,
-                    ) { Text(emoji, style = MaterialTheme.typography.titleMedium) }
+                    ) { Text(emoji, fontSize = 22.sp) }
                 }
             }
         }
@@ -652,24 +696,36 @@ private fun EffectsTab(
     onUpdate: ((TimelineClip) -> TimelineClip) -> Unit,
     onApplyAll: (FilterPreset) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selected == null) {
-            Text("اختر مقطعاً من التايملاين لتعديل الفلاتر والسرعة والصوت، أو طبّق فلتراً على المشروع كاملاً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "اختر مقطعاً من التايملاين لتعديل الفلاتر والسرعة والصوت، أو طبّق فلتراً على المشروع كاملاً.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Ios.Label2,
+            )
         } else {
-            Text("المقطع المحدد: ${selected.type.name} · ${formatTime(selected.durationMs)}", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "المقطع المحدد: ${clipTypeLabel(selected.type)} · ${formatTime(selected.durationMs)}",
+                style = MaterialTheme.typography.titleSmall,
+                color = Ios.Label,
+            )
         }
-        Text("فلاتر سريعة", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("فلاتر سريعة", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(FilterPreset.entries) { f ->
-                FilterChip(selected = selected?.filter == f, onClick = {
+                IosChip(f.label, selected = selected?.filter == f) {
                     if (selected != null) onUpdate { it.copy(filter = f) } else onApplyAll(f)
-                }, label = { Text(f.label, fontSize = 11.sp) })
+                }
             }
         }
         if (selected != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostAction("تطبيق على الكل", { onApplyAll(selected.filter) }, Modifier.weight(1f))
-                GhostAction("كتم / إرجاع الصوت", { onUpdate { it.copy(volume = if (it.volume > 0.01f) 0f else 1f) } }, Modifier.weight(1f))
+                GhostAction(
+                    if (selected.volume > 0.01f) "كتم الصوت" else "إرجاع الصوت",
+                    { onUpdate { it.copy(volume = if (it.volume > 0.01f) 0f else 1f) } },
+                    Modifier.weight(1f),
+                )
             }
             EffectSlider("السرعة", selected.speed, 0.25f, 3f) { onUpdate { c -> c.copy(speed = it.coerceAtLeast(0.25f)) } }
             EffectSlider("مستوى الصوت", selected.volume, 0f, 2f) { onUpdate { c -> c.copy(volume = it) } }
@@ -681,13 +737,27 @@ private fun EffectsTab(
 
 @Composable
 private fun EffectSlider(label: String, value: Float, from: Float, to: Float, onChange: (Float) -> Unit) {
-    Text("$label: ${"%.2f".format(value)}", style = MaterialTheme.typography.bodySmall)
-    Slider(value = value.coerceIn(from, to), onValueChange = onChange, valueRange = from..to)
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Ios.Label2, modifier = Modifier.weight(1f))
+            Text("%.2f".format(value), style = MaterialTheme.typography.bodySmall, color = Ios.Label)
+        }
+        Slider(
+            value = value.coerceIn(from, to),
+            onValueChange = onChange,
+            valueRange = from..to,
+            colors = iosSliderColors(),
+        )
+    }
 }
 
 @Composable
 private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> Unit, onTemplate: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         item { SectionTitle("نسبة العرض (Ratio)") }
         item { RatioPicker(currentAspect, onAspect) }
         item { SectionTitle("قوالب جاهزة") }
@@ -703,13 +773,20 @@ private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> 
                 "square" to "مربع 1:1 ⬜",
             )
             Box(Modifier.height(200.dp)) {
-                LazyVerticalGrid(columns = GridCells.Adaptive(140.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(150.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     items(templates) { (id, label) ->
-                        SurfaceCard(modifier = Modifier.clickable { onTemplate(id) }, color = Ink700) {
-                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, tint = Violet400)
+                        SurfaceCard(
+                            modifier = Modifier.clickable { onTemplate(id) },
+                            color = Ios.Bg3,
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, tint = Ios.Accent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(label, style = MaterialTheme.typography.bodySmall)
+                                Text(label, style = MaterialTheme.typography.bodyMedium, color = Ios.Label)
                             }
                         }
                     }
@@ -719,7 +796,7 @@ private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> 
     }
 }
 
-/** CapCut-style ratio picker: icon tiles with a white selection frame and labels underneath. */
+/** Ratio picker: ratio tiles with an accent selection ring and labels underneath. */
 @Composable
 private fun RatioPicker(current: AspectRatio, onPick: (AspectRatio) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
@@ -727,28 +804,28 @@ private fun RatioPicker(current: AspectRatio, onPick: (AspectRatio) -> Unit) {
             val selected = current == a
             Column(
                 Modifier
-                    .width(62.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .width(64.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable { onPick(a) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(66.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) Color(0xFF2A2C3A) else Ink700)
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Ios.Accent.copy(alpha = 0.22f) else Ios.Bg3)
                         .border(
                             width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) Color.White else Color(0xFF343850),
-                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) Ios.Accent else Ios.Hairline,
+                            shape = RoundedCornerShape(16.dp),
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (a == AspectRatio.ORIGINAL) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("⤢", color = if (selected) Color.White else TextSecondary, fontSize = 22.sp)
-                            Text("أصلي", color = if (selected) Color.White else TextSecondary, fontSize = 8.sp)
+                            Text("⤢", color = if (selected) Ios.Label else Ios.Label2, fontSize = 22.sp)
+                            Text("أصلي", color = if (selected) Ios.Label else Ios.Label2, style = MaterialTheme.typography.labelSmall)
                         }
                     } else {
                         val ratio = a.width.toFloat() / a.height.coerceAtLeast(1)
@@ -757,16 +834,16 @@ private fun RatioPicker(current: AspectRatio, onPick: (AspectRatio) -> Unit) {
                                 .height(if (ratio >= 1f) 24.dp else 38.dp)
                                 .aspectRatio(ratio)
                                 .clip(RoundedCornerShape(4.dp))
-                                .border(1.5.dp, if (selected) Color.White else TextSecondary, RoundedCornerShape(4.dp)),
+                                .border(1.5.dp, if (selected) Ios.Label else Ios.Label2, RoundedCornerShape(4.dp)),
                         )
                     }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     a.label,
-                    color = if (selected) Color.White else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Ios.Label else Ios.Label2,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                 )
             }
@@ -782,33 +859,42 @@ private fun ExportTab(
     onExport: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("التصدير المحلي إلى MP4 (H.264/AAC)", style = MaterialTheme.typography.titleMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf(360, 720, 1080)) { res ->
-                FilterChip(selected = exportSettings.resolution == res, onClick = { onUpdate(exportSettings.copy(resolution = res)) }, label = { Text("$res p") })
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("التصدير المحلي إلى MP4 (H.264/AAC)", style = MaterialTheme.typography.titleMedium, color = Ios.Label)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("الدقة", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
+            listOf(360, 720, 1080).forEach { res ->
+                IosChip("$res p", selected = exportSettings.resolution == res) { onUpdate(exportSettings.copy(resolution = res)) }
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf(24, 30, 60)) { fps ->
-                FilterChip(selected = exportSettings.fps == fps, onClick = { onUpdate(exportSettings.copy(fps = fps)) }, label = { Text("$fps fps") })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("الإطارات", style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
+            listOf(24, 30, 60).forEach { fps ->
+                IosChip("$fps fps", selected = exportSettings.fps == fps) { onUpdate(exportSettings.copy(fps = fps)) }
             }
         }
-        OutlinedTextField(
+        IosTextField(
             value = exportSettings.fileName,
             onValueChange = { onUpdate(exportSettings.copy(fileName = it)) },
-            label = { Text("اسم الملف") },
             modifier = Modifier.fillMaxWidth(),
+            placeholder = "اسم الملف",
             singleLine = true,
         )
         if (exportState.running) {
-            LinearProgressIndicator(progress = { exportState.progress / 100f }, modifier = Modifier.fillMaxWidth())
-            Text(exportState.message)
-            GhostAction("إلغاء التصدير", onCancel, Modifier.fillMaxWidth())
+            IosProgressBar(exportState.progress / 100f)
+            Text(exportState.message, style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
+            GhostAction("إلغاء التصدير", onCancel, Modifier.fillMaxWidth(), destructive = true)
         } else {
             PrimaryAction("تصدير وحفظ في التنزيلات", onExport, Modifier.fillMaxWidth())
         }
-        exportState.error?.let { Text(it, color = Rose400, style = MaterialTheme.typography.bodySmall) }
-        Text("يتم التصدير على جهازك بالكامل عبر Media3 Transformer دون رفع الملفات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        exportState.error?.let { Text(it, color = Ios.Red, style = MaterialTheme.typography.bodySmall) }
+        Text(
+            "يتم التصدير على جهازك بالكامل عبر Media3 Transformer دون رفع الملفات.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Ios.Label2,
+        )
     }
 }

@@ -8,3 +8,4 @@ android-app/build/
 android-app/app/build/
 *.log
 .DS_Store
+MontageAI-*.apk

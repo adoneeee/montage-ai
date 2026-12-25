@@ -1,6 +1,9 @@
 package com.montagai.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,16 +19,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,11 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.montagai.app.data.ChatMessage
-import com.montagai.app.ui.theme.Ink700
-import com.montagai.app.ui.theme.Violet500
+import com.montagai.app.ui.theme.Ios
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,40 +62,51 @@ fun AiChatPanel(
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("المساعد الذكي", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (!apiKeyConfigured) {
-                Text("مفتاح API غير محفوظ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Column(Modifier.weight(1f)) {
+                Text("المساعد الذكي", style = MaterialTheme.typography.titleLarge, color = Ios.Label)
+                if (!apiKeyConfigured) {
+                    Text("مفتاح API غير محفوظ", style = MaterialTheme.typography.bodySmall, color = Ios.Red)
+                }
             }
-            IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Settings, contentDescription = "إعدادات المساعد")
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Ios.Fill2).clickable { onSettings() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Settings, contentDescription = "إعدادات المساعد", tint = Ios.Label, modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onClear, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.DeleteSweep, contentDescription = "مسح المحادثة")
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Ios.Fill2).clickable { onClear() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.DeleteSweep, contentDescription = "مسح المحادثة", tint = Ios.Label, modifier = Modifier.size(20.dp))
             }
         }
+
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             state = listState,
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (messages.isEmpty()) {
                 item {
-                    SurfaceCard(Modifier.fillMaxWidth(), color = Ink700) {
+                    SurfaceCard(Modifier.fillMaxWidth(), color = Ios.Bg3) {
                         Column(Modifier.padding(16.dp)) {
-                            Text("مرحباً! أنا مخرجك الذكي 🎬", style = MaterialTheme.typography.titleSmall)
+                            Text("مرحباً! أنا مخرجك الذكي 🎬", style = MaterialTheme.typography.titleMedium, color = Ios.Label)
+                            Spacer(Modifier.height(4.dp))
                             Text(
                                 "أنا أشوف الفيديو وأسمع الكلام: أسوي كابشنز متزامنة، أقص اللقطات الصامتة أو الثابتة المملة، أحلل الحركة والصوت، وأنفّذ أي تعديل على التايملاين مباشرة.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Ios.Label2,
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 listOf(
                                     "سويلي كابشنز من الكلام",
@@ -101,10 +114,7 @@ fun AiChatPanel(
                                     "شوف الفيديو وحلّله",
                                     "لخّص لي الفيديو",
                                 ).forEach { prompt ->
-                                    AssistChip(
-                                        onClick = { if (!busy) onSend(prompt) },
-                                        label = { Text(prompt, style = MaterialTheme.typography.labelMedium) },
-                                    )
+                                    IosChip(prompt, selected = false) { if (!busy) onSend(prompt) }
                                 }
                             }
                         }
@@ -113,46 +123,78 @@ fun AiChatPanel(
             }
             items(messages, key = { it.id }) { msg ->
                 val isUser = msg.role == "user"
-                SurfaceCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = if (isUser) Violet500.copy(alpha = 0.22f) else Ink700,
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(if (isUser) "أنت" else "Montage AI", style = MaterialTheme.typography.labelSmall, color = if (isUser) Violet500 else Color(0xFF4CD4E8))
-                        Spacer(Modifier.height(4.dp))
-                        Text(msg.content, style = MaterialTheme.typography.bodyMedium)
-                        if (msg.toolSummary.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(msg.toolSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.88f)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomStart = if (isUser) 20.dp else 6.dp,
+                                    bottomEnd = if (isUser) 6.dp else 20.dp,
+                                ),
+                            )
+                            .background(if (isUser) Ios.AccentFill else Ios.Bg3)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            msg.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isUser) Color.White else Ios.Label,
+                        )
+                    }
+                    if (msg.toolSummary.isNotBlank()) {
+                        Text(
+                            msg.toolSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Ios.Label2,
+                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp),
+                        )
                     }
                 }
             }
             if (busy) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Violet500)
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Ios.Accent)
                         Spacer(Modifier.width(8.dp))
-                        Text(status.ifBlank { "جارٍ التنفيذ..." }, style = MaterialTheme.typography.bodySmall)
+                        Text(status.ifBlank { "جارٍ التنفيذ..." }, style = MaterialTheme.typography.bodySmall, color = Ios.Label2)
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            IosTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text("مثلاً: سويلي كابشنز، قصقص اللقطات المملة...") },
                 modifier = Modifier.weight(1f),
+                placeholder = "مثلاً: سويلي كابشنز، قصقص اللقطات المملة...",
+                minLines = 1,
                 maxLines = 3,
             )
             Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = { if (input.isNotBlank() && !busy) { onSend(input); input = "" } },
-                enabled = input.isNotBlank() && !busy,
-                modifier = Modifier.size(48.dp),
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(if (input.isNotBlank() && !busy) Ios.AccentFill else Ios.Fill2)
+                    .clickable(enabled = input.isNotBlank() && !busy) { onSend(input); input = "" },
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "إرسال", tint = Violet500)
+                Icon(
+                    Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = "إرسال",
+                    tint = if (input.isNotBlank() && !busy) Color.White else Ios.Label3,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
