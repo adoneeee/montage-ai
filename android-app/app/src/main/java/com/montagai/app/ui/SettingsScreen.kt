@@ -184,12 +184,19 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("المساعد يرى الفيديو", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "إرفاق لقطات من التايملاين مع كل رسالة (يتطلب نموذجاً يدعم الصور: GPT-4o / Gemini / …).",
+                                    "إرفاق لقطات من التايملاين مع كل رسالة (يتطلب نموذجاً يدعم الصور: GPT-4o / Gemini / …). إذا رفض المزوّد الصور سيرسل التطبيق النص فقط تلقائياً.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Switch(checked = visionAuto, onCheckedChange = { visionAuto = it })
+                        }
+                        if (baseUrl.contains("nvidia", ignoreCase = true)) {
+                            Text(
+                                "⚠️ مزوّد NVIDIA يعاني حالياً من عطل في فحص الصور: أي طلب فيه صورة يرجع HTTP 503 «content safety screening is temporarily unavailable». التطبيق يتجاوز هذا تلقائياً ويرسل النص فقط، لكن إن استمر الخطأ جرّب مزوّداً آخر (OpenAI / Gemini / OpenRouter / Groq / DeepSeek).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PrimaryAction(
@@ -264,7 +271,7 @@ fun SettingsScreen(
                 SurfaceCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("عن التطبيق", style = MaterialTheme.typography.titleMedium)
-                        Text("Montage AI 2.4.0 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
+                        Text("Montage AI 2.5.0 · مشروع أندرويد أصلي (Kotlin + Compose + Media3 + Room)")
                         Text("المعرّف: com.montagai.app · يعمل محلياً بالكامل بدون إنترنت")
                         Text("المشاريع تُحفظ تلقائياً في قاعدة بيانات Room، والوسائط تُنسخ إلى تخزين التطبيق الخاص.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

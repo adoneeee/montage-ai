@@ -1,7 +1,9 @@
 package com.montagai.app.ai
 
+import com.montagai.app.data.AiProvider
 import com.montagai.app.data.AiSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,7 +26,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+
+/** Non-2xx response from an OpenAI-compatible endpoint (kept typed so callers can react to the code). */
+class AiHttpException(val code: Int, val body: String) : Exception("HTTP $code: ${body.take(300)}")
 
 data class ToolResult(
     val ok: Boolean,
@@ -77,6 +85,24 @@ class AiAssistant(private val actions: EditorActions) {
         .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Provider+model key whose host rejects image inputs right now (e.g. NVIDIA's hosted API has been
+     * returning 503 "content safety screening is temporarily unavailable" for every request carrying an
+     * image). Once seen, later turns skip attaching frames instead of failing every time.
+     */
+    @Volatile private var visionSuspendedKey: String? = null
+
+    fun resetVisionSuspension() { visionSuspendedKey = null }
+
+    /** True when the current settings allow attaching timeline frames to the request. */
+    fun shouldAttachImages(settings: AiSettings): Boolean =
+        settings.visionAuto &&
+            settings.provider != AiProvider.DEEPSEEK &&
+            visionSuspendedKey != settingsKey(settings)
+
+    private fun settingsKey(settings: AiSettings): String =
+        settings.baseUrl.trim().trimEnd('/').lowercase() + "|" + settings.model.trim().lowercase()
+
     suspend fun testConnection(settings: AiSettings): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val body = buildJsonObject {
@@ -86,7 +112,11 @@ class AiAssistant(private val actions: EditorActions) {
                     add(buildJsonObject { put("role", "user"); put("content", "ping") })
                 }
             }.toString()
-            val response = execute(settings, body)
+            val response = try {
+                execute(settings, body)
+            } catch (e: Exception) {
+                throw IllegalStateException(describeError(e), e)
+            }
             val content = response.jsonObject["choices"]?.jsonArray
                 ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
             content ?: "ok"
@@ -110,7 +140,12 @@ class AiAssistant(private val actions: EditorActions) {
             for (h in history.takeLast(12)) {
                 messages += buildJsonObject { put("role", h.first); put("content", h.second) }
             }
-            messages += userMessageNode(userMessage, attachments)
+            var allowImages = visionSuspendedKey != settingsKey(settings)
+            messages += userMessageNode(
+                userMessage,
+                if (allowImages) attachments else emptyList(),
+                suppressed = !allowImages && attachments.isNotEmpty(),
+            )
 
             val toolSummary = StringBuilder()
             var finalText = ""
@@ -120,9 +155,23 @@ class AiAssistant(private val actions: EditorActions) {
                 val resp = try {
                     execute(settings, buildBody(settings, messages))
                 } catch (e: Exception) {
+                    val http = e as? AiHttpException
+                    // NVIDIA's hosted API (and similar) return 503 "content safety screening is temporarily
+                    // unavailable" for ANY request that carries an image; text-only requests still work.
+                    val screeningDown = http?.code == 503 && isScreeningError(http.body)
                     // Text-only models reject image parts with HTTP 400/422: drop the frames and retry once.
-                    if (hasImages(messages) && e.message?.contains("HTTP 4") == true) {
+                    val imagesRejected = hasImages(messages) && (http?.code == 400 || http?.code == 422)
+                    if (hasImages(messages) && (screeningDown || imagesRejected)) {
+                        if (screeningDown) {
+                            visionSuspendedKey = settingsKey(settings)
+                            toolSummary.append("⚠️ فحص الصور عند المزوّد معطّل (503) — أُرسل النص فقط. ")
+                        }
+                        allowImages = false
                         messages = stripImages(messages)
+                        execute(settings, buildBody(settings, messages))
+                    } else if (http != null && http.code in 502..504) {
+                        // Transient gateway error: one short retry before giving up.
+                        delay(1500)
                         execute(settings, buildBody(settings, messages))
                     } else {
                         throw e
@@ -155,13 +204,58 @@ class AiAssistant(private val actions: EditorActions) {
                     }
                 }
                 if (pendingImages.isNotEmpty()) {
-                    messages += framesNode(pendingImages)
+                    if (allowImages) {
+                        messages += framesNode(pendingImages)
+                    } else {
+                        messages += buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "content",
+                                "تعذّر إرفاق ${pendingImages.size} لقطة لأن خدمة فحص الصور عند المزوّد معطّلة حالياً (HTTP 503). " +
+                                    "لا تدّعي أنك رأيت هذه اللقطات؛ استخدم analyze_media أو transcribe_media ثم أكمل.",
+                            )
+                        }
+                    }
                 }
                 // Refresh the state snapshot before the next round so the model sees the new timeline.
                 messages[0] = systemMessage()
             }
             if (finalText.isBlank()) finalText = "تم تنفيذ الطلب. $toolSummary"
             finalText.trim() to toolSummary.toString().trim()
+        }.recoverCatching { e ->
+            throw IllegalStateException(describeError(e), e)
+        }
+    }
+
+    private fun isScreeningError(body: String): Boolean {
+        val b = body.lowercase()
+        return b.contains("safety screening") || b.contains("content safety") || b.contains("screening is temporarily")
+    }
+
+    /** Turns raw HTTP/network failures into an Arabic message the user can act on. */
+    private fun describeError(e: Throwable): String {
+        val http = e as? AiHttpException
+        if (http == null) {
+            return when (e) {
+                is SocketTimeoutException -> "انتهت مهلة الاتصال بالمزوّد. تحقق من الإنترنت أو أعد المحاولة."
+                is UnknownHostException -> "تعذّر الوصول إلى الخادم (لا يوجد اتصال بالإنترنت أو الرابط غير صحيح)."
+                is IOException -> "تعذّر الاتصال بالمزوّد: ${e.message ?: e.javaClass.simpleName}"
+                else -> e.message ?: e.javaClass.simpleName
+            }
+        }
+        return when {
+            http.code == 401 || http.code == 403 ->
+                "HTTP ${http.code} — مفتاح API غير صحيح أو غير مصرّح له. راجع المفتاح في الإعدادات."
+            http.code == 404 ->
+                "HTTP 404 — لم يُعثر على النموذج أو الرابط. تأكد من اسم النموذج ورابط الـ API."
+            http.code == 429 ->
+                "HTTP 429 — تجاوزت حدّ الطلبات المسموح. انتظر قليلاً ثم أعد المحاولة."
+            http.code == 503 && isScreeningError(http.body) ->
+                "HTTP 503 — خدمة الفحص الأمني (content safety screening) عند المزوّد معطّلة مؤقتاً، وهذا عطل من جهة المزوّد وليس من التطبيق. " +
+                    "حاول التطبيق إرسال النص فقط لكن الخدمة ما زالت ترفض. جرّب مزوّداً آخر (OpenAI / Gemini / OpenRouter / Groq / DeepSeek) أو أعد المحاولة لاحقاً."
+            http.code in 502..504 ->
+                "HTTP ${http.code} — خدمة المزوّد غير متاحة مؤقتاً. أعد المحاولة بعد قليل."
+            else -> "HTTP ${http.code}: ${http.body.take(300)}"
         }
     }
 
@@ -178,9 +272,13 @@ class AiAssistant(private val actions: EditorActions) {
         put("tool_choice", "auto")
     }.toString()
 
-    private fun userMessageNode(text: String, attachments: List<FrameImage>): JsonObject {
+    private fun userMessageNode(text: String, attachments: List<FrameImage>, suppressed: Boolean = false): JsonObject {
         if (attachments.isEmpty()) {
-            return buildJsonObject { put("role", "user"); put("content", text) }
+            val note = if (suppressed) {
+                "\n\n(ملاحظة: خدمة فحص الصور عند المزوّد معطّلة حالياً (HTTP 503)، لذلك لم تُرفق لقطات الفيديو. " +
+                    "لا تدّعي أنك شاهدت الفيديو؛ استخدم analyze_media و transcribe_media لتحليله.)"
+            } else ""
+            return buildJsonObject { put("role", "user"); put("content", text + note) }
         }
         val intro = buildString {
             append("لقطات من الفيديو الحالي (من التايملاين، كل لقطة مع توقيتها):\n")
@@ -243,7 +341,8 @@ class AiAssistant(private val actions: EditorActions) {
                 for ((k, v) in m) if (k != "content") put(k, v)
                 put(
                     "content",
-                    "$text\n(ملاحظة: النموذج الحالي لا يدعم الصور، لذلك لم تُرفق اللقطات. استخدم analyze_media و transcribe_media لتحليل المحتوى.)",
+                    "$text\n(ملاحظة: لم تُرفق اللقطات مع هذه الرسالة — إمّا لأن النموذج الحالي لا يدعم الصور أو لأن خدمة فحص الصور عند المزوّد معطّلة. " +
+                        "لا تدّعي أنك شاهدت الفيديو؛ استخدم analyze_media و transcribe_media لتحليل المحتوى.)",
                 )
             }
         }
@@ -267,7 +366,7 @@ class AiAssistant(private val actions: EditorActions) {
         client.newCall(request).execute().use { response ->
             val text = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}: ${text.take(300)}")
+                throw AiHttpException(response.code, text)
             }
             return json.parseToJsonElement(text)
         }

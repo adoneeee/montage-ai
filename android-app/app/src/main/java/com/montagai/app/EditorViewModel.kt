@@ -446,12 +446,14 @@ class EditorViewModel(
     fun saveAiSettings(settings: AiSettings) {
         secure.saveAiSettings(settings)
         _aiSettings.value = settings
+        ai.resetVisionSuspension()
         notify("تم حفظ إعدادات الذكاء الاصطناعي بشكل مشفّر ✓")
     }
 
     fun clearApiKey() {
         secure.clearApiKey()
         _aiSettings.value = _aiSettings.value.copy(apiKey = "")
+        ai.resetVisionSuspension()
         notify("تم مسح مفتاح API")
     }
 
@@ -473,7 +475,8 @@ class EditorViewModel(
         val history = _chat.value.dropLast(1).map { it.role to it.content }
         val settings = _aiSettings.value
         // Let the model actually SEE the video: attach a storyboard of the timeline to the message.
-        val attachments = if (settings.visionAuto && settings.provider != AiProvider.DEEPSEEK) {
+        // If the provider's image screening is down (NVIDIA 503) we skip the storyboard entirely.
+        val attachments = if (ai.shouldAttachImages(settings)) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     _aiStatus.value = "جارٍ استخراج لقطات من الفيديو..."
