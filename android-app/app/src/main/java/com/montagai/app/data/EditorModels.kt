@@ -8,10 +8,55 @@ enum class ClipType(val serialized: String) {
     IMAGE("image"),
     AUDIO("audio"),
     TEXT("text"),
-    STICKER("sticker");
+    STICKER("sticker"),
+    SHAPE("shape");
 
     companion object {
         fun from(value: String): ClipType = entries.firstOrNull { it.serialized == value } ?: VIDEO
+    }
+}
+
+/** Geometric shapes that can be drawn over the video by the editor or the AI assistant. */
+enum class ShapeKind(val label: String, val key: String, val glyph: String) {
+    RECT("مستطيل", "rect", "▬"),
+    ROUND_RECT("مستطيل بحواف", "round_rect", "▢"),
+    CIRCLE("دائرة", "circle", "●"),
+    TRIANGLE("مثلث", "triangle", "▲"),
+    ARROW("سهم", "arrow", "➜"),
+    STAR("نجمة", "star", "★"),
+    LINE("خط", "line", "─"),
+    HEART("قلب", "heart", "♥"),
+    DIAMOND("معيّن", "diamond", "◆");
+
+    companion object {
+        fun from(value: String): ShapeKind =
+            entries.firstOrNull { it.key == value.lowercase() || it.name.equals(value, true) } ?: RECT
+    }
+}
+
+/** Entrance / exit animations for text, stickers and shapes (CapCut-style presets). */
+enum class TextAnimation(val label: String, val key: String) {
+    NONE("بدون", "none"),
+    FADE("تلاشي", "fade"),
+    SLIDE_UP("من الأسفل", "slide_up"),
+    SLIDE_DOWN("من الأعلى", "slide_down"),
+    SLIDE_LEFT("من اليسار", "slide_left"),
+    SLIDE_RIGHT("من اليمين", "slide_right"),
+    ZOOM_IN("تكبير", "zoom_in"),
+    ZOOM_OUT("تصغير", "zoom_out"),
+    POP("نبضة", "pop"),
+    BOUNCE("قفزة", "bounce"),
+    TYPEWRITER("آلة كاتبة", "typewriter"),
+    SPIN("دوران", "spin"),
+    ELASTIC("مرن", "elastic");
+
+    companion object {
+        fun from(value: String): TextAnimation =
+            entries.firstOrNull { it.key == value.lowercase() || it.name.equals(value, true) } ?: NONE
+
+        /** Typewriter only makes sense while appearing. */
+        val entranceOptions: List<TextAnimation> get() = entries
+        val exitOptions: List<TextAnimation> get() = entries.filter { it != TYPEWRITER }
     }
 }
 
@@ -65,6 +110,7 @@ data class MediaAsset(
     val width: Int = 0,
     val height: Int = 0,
     val sizeBytes: Long = 0L,
+    val hasAudio: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -108,6 +154,9 @@ data class TimelineClip(
     val filter: FilterPreset = FilterPreset.NONE,
     val animIn: String = "none",
     val animOut: String = "none",
+    val animMs: Long = 600L,
+    val shape: String = "",
+    val opacity: Float = 1f,
     val transitionMs: Long = 0L,
     val keyframesJson: String = "[]",
     val createdAt: Long = System.currentTimeMillis(),

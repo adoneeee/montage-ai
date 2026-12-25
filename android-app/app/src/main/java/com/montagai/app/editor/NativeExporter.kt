@@ -65,9 +65,15 @@ class NativeExporter(
             }
 
             override fun onError(exportComposition: Composition, result: ExportResult, exception: ExportException) {
-                val done = ExportState(running = false, error = "فشل التصدير: ${exception.message}")
+                val root = generateSequence<Throwable>(exception) { it.cause }.last()
+                val detail = root.message ?: exception.message ?: "خطأ غير معروف"
+                val done = ExportState(
+                    running = false,
+                    error = "فشل التصدير: ${exception.errorCodeName} — $detail",
+                )
                 _state.value = done
                 transformer = null
+                android.util.Log.e("MontageExport", "Export failed: ${exception.errorCodeName} / $detail", exception)
                 onFinished(done)
             }
         }

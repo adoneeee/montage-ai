@@ -13,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import android.content.Context
 import kotlinx.coroutines.flow.Flow
 
@@ -79,6 +81,9 @@ data class ClipEntity(
     val filter: String,
     val animIn: String,
     val animOut: String,
+    val animMs: Long,
+    val shape: String,
+    val opacity: Float,
     val transitionMs: Long,
     val keyframesJson: String,
     val createdAt: Long,
@@ -104,6 +109,7 @@ data class MediaEntity(
     val width: Int,
     val height: Int,
     val sizeBytes: Long,
+    val hasAudio: Boolean,
     val createdAt: Long,
 )
 
@@ -182,7 +188,7 @@ interface MontageDao {
 
 @Database(
     entities = [ProjectEntity::class, ClipEntity::class, MediaEntity::class, ChatEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class MontageDatabase : RoomDatabase() {
@@ -198,8 +204,18 @@ abstract class MontageDatabase : RoomDatabase() {
                     context.applicationContext,
                     MontageDatabase::class.java,
                     "montage_native.db",
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
+
+        /** v2.2.0: shapes, text animations, opacity and audio-track detection. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clips ADD COLUMN animMs INTEGER NOT NULL DEFAULT 600")
+                db.execSQL("ALTER TABLE clips ADD COLUMN shape TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE clips ADD COLUMN opacity REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE media_assets ADD COLUMN hasAudio INTEGER NOT NULL DEFAULT 0")
+            }
+        }
     }
 }
 
@@ -244,6 +260,9 @@ fun ClipEntity.toDomain() = TimelineClip(
     filter = FilterPreset.from(filter),
     animIn = animIn,
     animOut = animOut,
+    animMs = animMs,
+    shape = shape,
+    opacity = opacity,
     transitionMs = transitionMs,
     keyframesJson = keyframesJson,
     createdAt = createdAt,
@@ -277,6 +296,9 @@ fun TimelineClip.toEntity() = ClipEntity(
     filter = filter.name,
     animIn = animIn,
     animOut = animOut,
+    animMs = animMs,
+    shape = shape,
+    opacity = opacity,
     transitionMs = transitionMs,
     keyframesJson = keyframesJson,
     createdAt = createdAt,
@@ -292,6 +314,7 @@ fun MediaEntity.toDomain() = MediaAsset(
     width = width,
     height = height,
     sizeBytes = sizeBytes,
+    hasAudio = hasAudio,
     createdAt = createdAt,
 )
 
@@ -305,5 +328,6 @@ fun MediaAsset.toEntity() = MediaEntity(
     width = width,
     height = height,
     sizeBytes = sizeBytes,
+    hasAudio = hasAudio,
     createdAt = createdAt,
 )

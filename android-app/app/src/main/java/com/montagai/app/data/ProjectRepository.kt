@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.montagai.app.editor.TimelineEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -96,18 +97,19 @@ class ProjectRepository(
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(outFile).use { output -> input.copyTo(output) }
                 } ?: continue
-                val (type, durationMs, width, height) = probeMedia(outFile, name)
-                if (type == ClipType.VIDEO || type == ClipType.IMAGE || type == ClipType.AUDIO) {
+                val probe = probeMedia(outFile, name)
+                if (probe.type == ClipType.VIDEO || probe.type == ClipType.IMAGE || probe.type == ClipType.AUDIO) {
                     result += MediaAsset(
                         id = UUID.randomUUID().toString(),
                         projectId = projectId,
                         name = name,
                         filePath = outFile.absolutePath,
-                        type = type,
-                        durationMs = durationMs,
-                        width = width,
-                        height = height,
+                        type = probe.type,
+                        durationMs = probe.durationMs,
+                        width = probe.width,
+                        height = probe.height,
                         sizeBytes = outFile.length(),
+                        hasAudio = probe.hasAudio,
                     )
                 } else {
                     outFile.delete()
@@ -176,9 +178,29 @@ class ProjectRepository(
                 fontSize = 88,
                 bold = true,
                 y = 0.50f,
+                animIn = "pop",
+                animOut = "fade",
+                animMs = 700L,
             )
             cursor += 4000L
         }
+        clips += TimelineClip(
+            id = UUID.randomUUID().toString(),
+            projectId = projectId,
+            type = ClipType.SHAPE,
+            trackIndex = TimelineEngine.TRACK_TEXT,
+            startMs = 500L,
+            durationMs = 2600L,
+            shape = ShapeKind.ARROW.key,
+            textColor = 0xFF4CD4E8,
+            x = 0.24f,
+            y = 0.76f,
+            scale = 0.55f,
+            rotation = -18f,
+            animIn = "slide_right",
+            animOut = "fade",
+            animMs = 600L,
+        )
         EditorProject(
             id = projectId,
             name = "مشروع تجريبي",
@@ -210,7 +232,7 @@ class ProjectRepository(
         return decoded?.substringAfterLast('/')?.ifBlank { null }
     }
 
-    private fun probeMedia(file: File, name: String): Quad<ClipType, Long, Int, Int> {
+    private fun probeMedia(file: File, name: String): ProbeResult {
         val lower = name.lowercase()
         val isImage = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
             lower.endsWith(".webp") || lower.endsWith(".heic")
@@ -224,21 +246,23 @@ class ProjectRepository(
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val hasAudioTrack = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
             val hasVideo = width > 0 && height > 0
             val type = when {
-                isImage || (!hasVideo && duration == 0L && isImage) -> ClipType.IMAGE
-                isAudio || (!hasVideo && duration > 0L) -> ClipType.AUDIO
+                isImage -> ClipType.IMAGE
+                isAudio || (!hasVideo && duration > 0L && !isVideo) -> ClipType.AUDIO
                 isVideo || hasVideo -> ClipType.VIDEO
+                hasAudioTrack -> ClipType.AUDIO
                 else -> ClipType.VIDEO
             }
-            Quad(type, duration, width, height)
+            ProbeResult(type, duration, width, height, hasAudioTrack)
         } catch (e: Exception) {
             val fallback = when {
                 isImage -> ClipType.IMAGE
                 isAudio -> ClipType.AUDIO
                 else -> ClipType.VIDEO
             }
-            Quad(fallback, 0L, 0, 0)
+            ProbeResult(fallback, 0L, 0, 0, isAudio)
         } finally {
             runCatching { retriever.release() }
         }
@@ -258,7 +282,13 @@ class ProjectRepository(
         return bmp
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class ProbeResult(
+        val type: ClipType,
+        val durationMs: Long,
+        val width: Int,
+        val height: Int,
+        val hasAudio: Boolean,
+    )
 
     companion object {
         private const val TAG = "MontageRepository"

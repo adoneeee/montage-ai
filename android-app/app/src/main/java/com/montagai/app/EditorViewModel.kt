@@ -18,6 +18,8 @@ import com.montagai.app.data.FilterPreset
 import com.montagai.app.data.MediaAsset
 import com.montagai.app.data.ProjectRepository
 import com.montagai.app.data.SecureSettings
+import com.montagai.app.data.ShapeKind
+import com.montagai.app.data.TextAnimation
 import com.montagai.app.data.TextPreset
 import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.ExportState
@@ -217,6 +219,49 @@ class EditorViewModel(
         mutate { p -> p.copy(clips = p.clips + clip) }
         _selectedClipId.value = clip.id
         preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun addShapeUi(kind: ShapeKind, color: Long, startMs: Long? = null, durationMs: Long = 3000L) {
+        val clip = TimelineEngine.shapeClip(_project.value, kind, color, startMs, durationMs)
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تمت إضافة ${kind.label}")
+    }
+
+    fun trimClipUi(clipId: String, edge: String, newTimeMs: Long) {
+        val trimmed = TimelineEngine.trimClip(_project.value, clipId, edge, newTimeMs) ?: return
+        mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) trimmed else it }) }
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun moveClipUi(clipId: String, newStartMs: Long) {
+        mutate { p ->
+            p.copy(clips = p.clips.map { if (it.id == clipId) it.copy(startMs = newStartMs.coerceAtLeast(0L)) else it })
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    /** CapCut-style cut: keep only [fromMs, toMs] or remove that range and close the gap. */
+    fun cutRangeUi(clipId: String, fromMs: Long, toMs: Long, remove: Boolean) {
+        val next = TimelineEngine.cutRange(_project.value, clipId, fromMs, toMs, remove)
+        if (next == null) {
+            notify("النطاق قصير جداً — اختر جزءاً أطول")
+            return
+        }
+        mutate { p -> p.copy(clips = next) }
+        if (_selectedClipId.value == clipId && next.none { it.id == clipId }) {
+            _selectedClipId.value = next.lastOrNull()?.id
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify(if (remove) "تم حذف الجزء المحدد" else "تم قص المقطع للنطاق المحدد")
+    }
+
+    fun previewClip(clipId: String) {
+        val clip = _project.value.clips.firstOrNull { it.id == clipId } ?: return
+        setPlayheadUi(clip.startMs)
+        preview.seekTo(clip.startMs)
+        preview.play()
     }
 
     fun updateClip(clipId: String, patch: (TimelineClip) -> TimelineClip) {
@@ -456,6 +501,9 @@ class EditorViewModel(
                     put("track", c.trackIndex); put("start_ms", c.startMs); put("duration_ms", c.durationMs)
                     put("source_start_ms", c.sourceStartMs); put("text", c.text); put("filter", c.filter.name)
                     put("x", c.x); put("y", c.y); put("speed", c.speed); put("volume", c.volume)
+                    put("anim_in", c.animIn); put("anim_out", c.animOut); put("anim_ms", c.animMs)
+                    put("shape", c.shape); put("opacity", c.opacity)
+                    put("color", String.format("#%06X", (c.textColor and 0xFFFFFF).toInt()))
                 }) }
             }
         }.toString()
@@ -524,6 +572,11 @@ class EditorViewModel(
             fadeOutMs = patch["fade_out_ms"]?.toString()?.toLongOrNull()?.coerceAtLeast(0L) ?: target.fadeOutMs,
             bgEnabled = patch["bg_enabled"]?.toString()?.toBooleanStrictOrNull() ?: target.bgEnabled,
             textColor = runCatching { patch["color"]?.toString()?.trim('"')?.let { android.graphics.Color.parseColor(it).toLong() } }.getOrNull() ?: target.textColor,
+            animIn = patch["anim_in"]?.toString()?.trim('"')?.let { TextAnimation.from(it).key } ?: target.animIn,
+            animOut = patch["anim_out"]?.toString()?.trim('"')?.let { TextAnimation.from(it).key } ?: target.animOut,
+            animMs = patch["anim_ms"]?.toString()?.toLongOrNull()?.coerceIn(100L, 5000L) ?: target.animMs,
+            opacity = patch["opacity"]?.toString()?.toFloatOrNull()?.coerceIn(0f, 1f) ?: target.opacity,
+            shape = patch["shape"]?.toString()?.trim('"')?.let { ShapeKind.from(it).key } ?: target.shape,
         )
         mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) updated else it }) }
         preview.setComposition(_project.value, _exportSettings.value)
@@ -604,6 +657,67 @@ class EditorViewModel(
         mutate { p -> p.copy(clips = p.clips.filter { it.id != base.id } + parts) }
         preview.setComposition(_project.value, _exportSettings.value)
         return ToolResult(true, "تم التقطيع الإيقاعي إلى ${parts.size} مقاطع")
+    }
+
+    override fun addShape(
+        shape: String,
+        color: String?,
+        startMs: Long?,
+        durationMs: Long?,
+        x: Float?,
+        y: Float?,
+        size: Float?,
+        rotation: Float?,
+    ): ToolResult {
+        val kind = ShapeKind.from(shape)
+        val colorLong = runCatching {
+            color?.let { android.graphics.Color.parseColor(it).toLong() }
+        }.getOrNull() ?: 0xFFFF3B30L
+        val clip = TimelineEngine.shapeClip(
+            project = _project.value,
+            kind = kind,
+            color = colorLong,
+            startMs = startMs,
+            durationMs = durationMs ?: 3000L,
+            x = x ?: 0.5f,
+            y = y ?: 0.5f,
+            scale = size ?: 1f,
+            rotation = rotation ?: 0f,
+        )
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تمت إضافة شكل ${kind.label}", buildJsonObject { put("clip_id", clip.id) })
+    }
+
+    override fun animateClip(clipId: String, animIn: String?, animOut: String?, durationMs: Long?): ToolResult {
+        val target = _project.value.clips.firstOrNull { it.id == clipId }
+            ?: return ToolResult(false, "clip_id غير موجود")
+        val updated = target.copy(
+            animIn = animIn?.let { TextAnimation.from(it).key } ?: target.animIn,
+            animOut = animOut?.let { TextAnimation.from(it).key } ?: target.animOut,
+            animMs = durationMs?.coerceIn(100L, 5000L) ?: target.animMs,
+        )
+        mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) updated else it }) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم ضبط حركة الدخول/الخروج")
+    }
+
+    override fun cutClip(clipId: String, fromMs: Long, toMs: Long, mode: String): ToolResult {
+        if (_project.value.clips.none { it.id == clipId }) return ToolResult(false, "clip_id غير موجود")
+        val remove = mode.equals("remove", true) || mode.equals("delete", true)
+        val next = TimelineEngine.cutRange(_project.value, clipId, fromMs, toMs, remove)
+            ?: return ToolResult(false, "النطاق غير صالح (المدة أقل من 150ms)")
+        mutate { p -> p.copy(clips = next) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(
+            true,
+            if (remove) "تم حذف الجزء من $fromMs إلى $toMs" else "تم قص المقطع إلى $fromMs..$toMs",
+            buildJsonObject {
+                putJsonArray("clip_ids") { next.forEach { add(it.id) } }
+                put("duration_ms", TimelineEngine.durationMs(_project.value))
+            },
+        )
     }
 
     override fun addKeyframe(clipId: String, tMs: Long, props: Map<String, Float>): ToolResult {

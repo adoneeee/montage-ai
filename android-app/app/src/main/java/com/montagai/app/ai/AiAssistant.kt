@@ -40,6 +40,9 @@ interface EditorActions {
     fun createMontage(mediaIds: List<String>, shotDurationMs: Long): ToolResult
     fun addText(text: String, preset: String, startMs: Long?, durationMs: Long, x: Float?, y: Float?, fontSize: Int?, color: String?): ToolResult
     fun addSticker(emoji: String, startMs: Long?, durationMs: Long): ToolResult
+    fun addShape(shape: String, color: String?, startMs: Long?, durationMs: Long?, x: Float?, y: Float?, size: Float?, rotation: Float?): ToolResult
+    fun animateClip(clipId: String, animIn: String?, animOut: String?, durationMs: Long?): ToolResult
+    fun cutClip(clipId: String, fromMs: Long, toMs: Long, mode: String): ToolResult
     fun updateClip(clipId: String, patch: JsonObject): ToolResult
     fun trimClip(clipId: String, edge: String, newTimeMs: Long): ToolResult
     fun splitClip(clipId: String, atMs: Long): ToolResult
@@ -187,6 +190,28 @@ class AiAssistant(private val actions: EditorActions) {
             args.str("color"),
         )
         "add_sticker" -> actions.addSticker(args.str("emoji") ?: "✨", args.long("start_ms"), args.long("duration_ms") ?: 2500L)
+        "add_shape" -> actions.addShape(
+            args.str("shape") ?: "rect",
+            args.str("color").ifBlank { null },
+            args.long("start_ms"),
+            args.long("duration_ms") ?: 3000L,
+            args.float("x"),
+            args.float("y"),
+            args.float("size"),
+            args.float("rotation"),
+        )
+        "animate_clip" -> actions.animateClip(
+            args.str("clip_id"),
+            args.str("anim_in").ifBlank { null },
+            args.str("anim_out").ifBlank { null },
+            args.long("duration_ms"),
+        )
+        "cut_clip" -> actions.cutClip(
+            args.str("clip_id"),
+            args.long("from_ms") ?: 0L,
+            args.long("to_ms") ?: 0L,
+            args.str("mode").ifBlank { "keep" },
+        )
         "update_clip" -> actions.updateClip(args.str("clip_id") ?: "", args)
         "trim_clip" -> actions.trimClip(args.str("clip_id") ?: "", args.str("edge") ?: "end", args.long("new_time_ms") ?: 0L)
         "split_clip" -> actions.splitClip(args.str("clip_id") ?: "", args.long("at_ms") ?: 0L)
@@ -219,6 +244,8 @@ You are Montage AI, the native AI video director inside a real Android video edi
 You control the project ONLY by calling the provided tools. Never claim an edit happened unless the tool returned ok:true.
 Use Arabic in your replies to the user. You may call multiple tools per turn; get IDs from CURRENT_PROJECT_STATE or get_project_state.
 Times are in milliseconds. Coordinates x,y are normalized 0..1. Prefer create_montage for assembling multiple shots.
+You can also draw geometric shapes over the video with add_shape (e.g. red rectangle, blue arrow), animate any text/sticker/shape with animate_clip (fade, slide, zoom, pop, bounce, typewriter, spin, elastic), and cut a clip between two local times with cut_clip (mode=keep to trim, mode=remove to delete that portion).
+Use Arabic color names mapped to hex (#FF0000 red, #0000FF blue, #00FF00 green, #FFD700 yellow, #FFFFFF white, #000000 black).
 Destructive actions are allowed but avoid clear_timeline unless the user explicitly asks for a full rebuild.
 """.trimIndent()
 
@@ -256,9 +283,26 @@ Destructive actions are allowed but avoid clear_timeline unless the user explici
                 put("x", num("0..1")); put("y", num("0..1")); put("font_size", num("Design px")); put("color", str("#RRGGBB"))
             }, listOf("text"))
             tool("add_sticker", "Add an emoji sticker.", { put("emoji", str("Emoji")); put("start_ms", num("Start ms")); put("duration_ms", num("Duration ms")) }, listOf("emoji"))
+            tool("add_shape", "Draw a geometric shape overlay (rectangle, circle, arrow, star, line, heart, triangle, diamond).", {
+                put("shape", str("rect|round_rect|circle|triangle|arrow|star|line|heart|diamond"))
+                put("color", str("#RRGGBB fill color, e.g. #FF0000 for red"))
+                put("start_ms", num("Start ms on timeline.")); put("duration_ms", num("Duration ms (default 3000)."))
+                put("x", num("Center X 0..1 (default 0.5)")); put("y", num("Center Y 0..1 (default 0.5)"))
+                put("size", num("Scale 0.15..4 (default 1)")); put("rotation", num("Degrees (default 0)"))
+            }, listOf("shape", "color"))
+            tool("animate_clip", "Set entrance/exit animation for a text, sticker or shape clip.", {
+                put("clip_id", str("Clip ID."))
+                put("anim_in", str("none|fade|slide_up|slide_down|slide_left|slide_right|zoom_in|zoom_out|pop|bounce|typewriter|spin|elastic"))
+                put("anim_out", str("none|fade|slide_up|slide_down|slide_left|slide_right|zoom_in|zoom_out|pop|bounce|spin|elastic"))
+                put("duration_ms", num("Animation duration ms (default 600)."))
+            }, listOf("clip_id"))
+            tool("cut_clip", "CapCut-style cut inside one clip. Times are LOCAL to the clip (0 = clip start). mode=keep trims the clip to [from_ms,to_ms]; mode=remove deletes that range and closes the gap.", {
+                put("clip_id", str("Clip ID.")); put("from_ms", num("Local start ms.")); put("to_ms", num("Local end ms."))
+                put("mode", str("keep or remove"))
+            }, listOf("clip_id", "from_ms", "to_ms", "mode"))
             tool("update_clip", "Update clip properties by ID.", {
                 put("clip_id", str("Clip ID."))
-                put("patch", buildJsonObject { put("type", "object"); put("description", "Fields: text,x,y,scale,rotation,speed,volume,filter,font_size,color,bg_enabled,fade_in_ms,fade_out_ms,start_ms,duration_ms") })
+                put("patch", buildJsonObject { put("type", "object"); put("description", "Fields: text,x,y,scale,rotation,speed,volume,filter,font_size,color,bg_enabled,fade_in_ms,fade_out_ms,start_ms,duration_ms,anim_in,anim_out,anim_ms,opacity,shape") })
             }, listOf("clip_id", "patch"))
             tool("trim_clip", "Trim a clip edge.", {
                 put("clip_id", str("Clip ID.")); put("edge", str("start or end")); put("new_time_ms", num("Absolute timeline time in ms."))

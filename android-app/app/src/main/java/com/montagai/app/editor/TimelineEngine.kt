@@ -6,6 +6,7 @@ import com.montagai.app.data.EditorProject
 import com.montagai.app.data.FilterPreset
 import com.montagai.app.data.Keyframe
 import com.montagai.app.data.MediaAsset
+import com.montagai.app.data.ShapeKind
 import com.montagai.app.data.TextPreset
 import com.montagai.app.data.TimelineClip
 import kotlinx.serialization.decodeFromString
@@ -84,6 +85,87 @@ object TimelineEngine {
             bold = preset.bold,
             y = preset.y,
         )
+
+    fun shapeClip(
+        project: EditorProject,
+        kind: ShapeKind,
+        color: Long,
+        startMs: Long? = null,
+        durationMs: Long = 3000L,
+        x: Float = 0.5f,
+        y: Float = 0.5f,
+        scale: Float = 1f,
+        rotation: Float = 0f,
+    ): TimelineClip = TimelineClip(
+        id = uid(),
+        projectId = project.id,
+        type = ClipType.SHAPE,
+        trackIndex = TRACK_TEXT,
+        startMs = startMs ?: project.playheadMs,
+        durationMs = durationMs.coerceAtLeast(250L),
+        text = kind.label,
+        shape = kind.key,
+        textColor = color,
+        x = x.coerceIn(0f, 1f),
+        y = y.coerceIn(0f, 1f),
+        scale = scale.coerceIn(0.15f, 4f),
+        rotation = rotation,
+        animIn = "pop",
+        animOut = "fade",
+        animMs = 500L,
+    )
+
+    /**
+     * CapCut-style cut:
+     * - [removeRange] = false → keep only the [fromLocalMs, toLocalMs] portion (trim both ends).
+     * - [removeRange] = true  → delete the [fromLocalMs, toLocalMs] portion and close the gap.
+     * Later clips on the same track are shifted so the timeline stays compact.
+     * Returns the complete new clip list, or null when the range is invalid.
+     */
+    fun cutRange(project: EditorProject, clipId: String, fromLocalMs: Long, toLocalMs: Long, removeRange: Boolean): List<TimelineClip>? {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return null
+        val from = fromLocalMs.coerceIn(0L, clip.durationMs)
+        val to = toLocalMs.coerceIn(0L, clip.durationMs)
+        val range = to - from
+        if (range < 150L) return null
+        val shift = if (removeRange) range else clip.durationMs - range
+        val others = project.clips.filter { it.id != clipId }.map { c ->
+            if (c.trackIndex == clip.trackIndex && c.startMs >= clip.startMs + clip.durationMs - 1L) {
+                c.copy(startMs = (c.startMs - shift).coerceAtLeast(0L))
+            } else c
+        }
+        val replacement: List<TimelineClip> = if (removeRange) {
+            buildList {
+                if (from >= 150L) {
+                    add(clip.copy(
+                        durationMs = from,
+                        fadeOutMs = clip.fadeOutMs.coerceAtMost(from / 2),
+                    ))
+                }
+                val tail = clip.durationMs - to
+                if (tail >= 150L) {
+                    add(clip.copy(
+                        id = uid(),
+                        startMs = clip.startMs + from,
+                        durationMs = tail,
+                        sourceStartMs = clip.sourceStartMs + (to * clip.speed).roundToLong(),
+                        fadeInMs = clip.fadeInMs.coerceAtMost(tail / 2),
+                    ))
+                }
+            }
+        } else {
+            listOf(
+                clip.copy(
+                    durationMs = range,
+                    sourceStartMs = clip.sourceStartMs + (from * clip.speed).roundToLong(),
+                    fadeInMs = clip.fadeInMs.coerceAtMost(range / 2),
+                    fadeOutMs = clip.fadeOutMs.coerceAtMost(range / 2),
+                ),
+            )
+        }
+        if (replacement.isEmpty()) return null
+        return others + replacement
+    }
 
     fun splitClip(project: EditorProject, clipId: String, atMs: Long): List<TimelineClip> {
         val clip = project.clips.firstOrNull { it.id == clipId } ?: return emptyList()

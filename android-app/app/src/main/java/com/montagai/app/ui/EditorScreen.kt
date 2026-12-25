@@ -34,6 +34,8 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
@@ -57,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -79,6 +83,7 @@ import com.montagai.app.data.AspectRatio
 import com.montagai.app.data.ClipType
 import com.montagai.app.data.FilterPreset
 import com.montagai.app.data.MediaAsset
+import com.montagai.app.data.ShapeKind
 import com.montagai.app.data.TextPreset
 import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.ExportState
@@ -87,6 +92,8 @@ import com.montagai.app.ui.theme.Ink600
 import com.montagai.app.ui.theme.Ink700
 import com.montagai.app.ui.theme.Ink800
 import com.montagai.app.ui.theme.Rose400
+import com.montagai.app.ui.theme.TextPrimary
+import com.montagai.app.ui.theme.TextSecondary
 import com.montagai.app.ui.theme.Violet400
 import java.io.File
 import kotlin.math.roundToLong
@@ -123,6 +130,7 @@ fun EditorScreen(
     val out = remember(project.aspect, exportSettings.resolution) {
         vm.preview.outputSize(project, exportSettings)
     }
+    val totalMs = remember(project.clips) { TimelineEngine.durationMs(project).coerceAtLeast(1000L) }
 
     LaunchedEffect(project.clips, project.aspect, project.bgColor, project.media, exportSettings.resolution, exportSettings.fps) {
         vm.preview.setComposition(project, exportSettings)
@@ -165,63 +173,136 @@ fun EditorScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(156.dp)
+                    .height(152.dp)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 val ratio = out.width.toFloat() / out.height
                 Box(
                     modifier = Modifier
-                        .height(146.dp)
+                        .height(142.dp)
                         .aspectRatio(ratio)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF050507)),
                 ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            SurfaceView(ctx).apply {
-                                holder.addCallback(object : SurfaceHolder.Callback {
-                                    override fun surfaceCreated(holder: SurfaceHolder) {
-                                        holder.setFixedSize(out.width, out.height)
-                                        vm.preview.attachSurface(holder.surface, out.width, out.height)
-                                    }
+                    // Recreate the SurfaceView when the output size changes so its buffer matches the composition.
+                    key(out.width, out.height) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                SurfaceView(ctx).apply {
+                                    holder.addCallback(object : SurfaceHolder.Callback {
+                                        override fun surfaceCreated(holder: SurfaceHolder) {
+                                            holder.setFixedSize(out.width, out.height)
+                                            vm.preview.attachSurface(holder.surface, out.width, out.height)
+                                        }
 
-                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                        vm.preview.attachSurface(holder.surface, out.width, out.height)
-                                    }
+                                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                            vm.preview.attachSurface(holder.surface, out.width, out.height)
+                                        }
 
-                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                        vm.preview.detachSurface()
-                                    }
-                                })
-                            }
-                        },
-                    )
+                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                            vm.preview.detachSurface()
+                                        }
+                                    })
+                                }
+                            },
+                        )
+                    }
+                }
+                previewError?.let { err ->
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color(0xCC1A0A12))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            "تعذّر تجهيز المعاينة: $err",
+                            color = Rose400,
+                            fontSize = 10.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "إعادة المحاولة",
+                                color = Violet400,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { vm.preview.retry(project, exportSettings) },
+                            )
+                        }
+                    }
                 }
             }
 
-            // Time ruler + transport + tracks: all glued together in one timeline widget
-            Box(Modifier.fillMaxWidth().height(202.dp)) {
-                TimelineView(
-                    project = project,
-                    playheadMs = position,
-                    playing = playing,
-                    selectedClipId = selectedId,
-                    pxPerSec = zoom,
-                    previewError = previewError,
-                    onPlayPause = { vm.preview.playPause() },
-                    onSeek = { vm.setPlayheadUi(it) },
-                    onSelect = { vm.selectClip(it); showInspector = true },
-                    onTrim = { id, edge, newTime -> vm.updateClip(id) { TimelineEngine.trimClip(project, id, edge, newTime) ?: it } },
-                    onMove = { id, newStart -> vm.updateClip(id) { it.copy(startMs = newStart.coerceAtLeast(0L)) } },
-                    onZoom = { zoom = it },
-                    onSplit = { vm.splitAtPlayhead(selectedId, position) },
-                    onDuplicate = { selectedId?.let { vm.duplicateClipUi(it) } },
-                    onDelete = { selectedId?.let { vm.deleteClipUi(it); showInspector = false } },
-                    onEdit = { showInspector = true },
+            // Transport / time bar above the timeline (play + time + zoom), like CapCut
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .background(Ink700)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { vm.preview.playPause() }, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = if (playing) "إيقاف مؤقت" else "تشغيل",
+                        tint = Violet400,
+                    )
+                }
+                Text(
+                    "${formatTime(position)} / ${formatTime(totalMs)}",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
                 )
+                Spacer(Modifier.weight(1f))
+                ZoomButton("−") { zoom = (zoom - 20f).coerceIn(30f, 300f) }
+                Text("${zoom.toInt()}", color = TextSecondary, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 5.dp))
+                ZoomButton("+") { zoom = (zoom + 20f).coerceIn(30f, 300f) }
             }
+
+            // Quick actions for the selected clip (split / duplicate / delete / details)
+            if (selected != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .background(Ink800)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "${selected!!.type.name} · ${formatTime(selected!!.durationMs)}",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChipAction("قص عند المؤشر") { vm.splitAtPlayhead(selectedId, position) }
+                    ChipAction("تكرار") { selectedId?.let { vm.duplicateClipUi(it) } }
+                    ChipAction("حذف") { selectedId?.let { vm.deleteClipUi(it); showInspector = false } }
+                    ChipAction("تفاصيل", active = true) { showInspector = true }
+                }
+            }
+
+            // Time ruler + tracks share one horizontal scroll; the time bar sits right above it
+            TimelineView(
+                project = project,
+                playheadMs = position,
+                playing = playing,
+                selectedClipId = selectedId,
+                pxPerSec = zoom,
+                onSeek = { vm.setPlayheadUi(it) },
+                onSelect = { vm.selectClip(it) },
+                onTrim = { id, edge, newTime -> vm.trimClipUi(id, edge, newTime) },
+                onMove = { id, newStart -> vm.moveClipUi(id, newStart) },
+            )
 
             // Bottom workspace: tabs and all add/edit controls live INSIDE the panel
             Column(Modifier.weight(1f).fillMaxWidth().background(Ink800)) {
@@ -242,6 +323,7 @@ fun EditorScreen(
                         1 -> TextTab(
                             onAddText = { text, preset -> vm.addText(text, preset) },
                             onAddSticker = { vm.addStickerUi(it) },
+                            onAddShape = { kind, color -> vm.addShapeUi(kind, color) },
                         )
                         2 -> EffectsTab(
                             selected = selected,
@@ -303,6 +385,8 @@ fun EditorScreen(
                                         onDuplicate = { vm.duplicateClipUi(sel.id) },
                                         onDelete = { vm.deleteClipUi(sel.id); showInspector = false },
                                         onAddKeyframe = { props -> vm.addKeyframeUi(sel.id, position - sel.startMs, props) },
+                                        onCutRange = { from, to, remove -> vm.cutRangeUi(sel.id, from, to, remove) },
+                                        onPreview = { vm.previewClip(sel.id) },
                                     )
                                 }
                             }
@@ -325,6 +409,35 @@ fun EditorScreen(
             },
             dismissButton = { TextButton(onClick = { showRename = false }) { Text("إلغاء") } },
         )
+    }
+}
+
+@Composable
+private fun ZoomButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Ink600)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ChipAction(text: String, active: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) Violet400.copy(alpha = 0.22f) else Ink600)
+            .border(0.6.dp, if (active) Violet400 else Color(0xFF33374A), RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = 10.sp, color = if (active) Violet400 else TextPrimary, maxLines = 1)
     }
 }
 
@@ -400,26 +513,94 @@ private fun VideoThumb(path: String, name: String) {
 }
 
 @Composable
-private fun TextTab(onAddText: (String, TextPreset) -> Unit, onAddSticker: (String) -> Unit) {
+private fun TextTab(
+    onAddText: (String, TextPreset) -> Unit,
+    onAddSticker: (String) -> Unit,
+    onAddShape: (ShapeKind, Long) -> Unit,
+) {
     var text by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("اكتب النص أو الترجمة...") }, modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 2)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(TextPreset.entries) { p ->
-                SecondaryAction(p.label, { onAddText(text.ifBlank { p.label }, p) })
+    var shapeColor by remember { mutableStateOf(0xFFE53935L) }
+    val shapeColors = listOf(
+        0xFFE53935L to "أحمر",
+        0xFF1E88E5L to "أزرق",
+        0xFF43A047L to "أخضر",
+        0xFFFDD835L to "أصفر",
+        0xFF8E24AAL to "بنفسجي",
+        0xFFFFFFFFL to "أبيض",
+        0xFF111111L to "أسود",
+        0xFFFF7043L to "برتقالي",
+    )
+    LazyColumn(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("اكتب النص أو الترجمة...") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 1,
+                maxLines = 2,
+            )
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(TextPreset.entries) { p ->
+                    SecondaryAction(p.label, { onAddText(text.ifBlank { p.label }, p) })
+                }
             }
         }
-        Text("ملصقات سريعة", style = MaterialTheme.typography.titleSmall)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf("✨", "🔥", "❤️", "🎬", "⭐", "🎉", "🚀", "💡", "👏", "💯")) { emoji ->
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Ink700)
-                        .clickable { onAddSticker(emoji) },
-                    contentAlignment = Alignment.Center,
-                ) { Text(emoji, style = MaterialTheme.typography.titleMedium) }
+        item { Text("أشكال هندسية (تُضاف فوق الفيديو)", style = MaterialTheme.typography.titleSmall) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(shapeColors) { (color, name) ->
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(Color(color))
+                            .border(
+                                width = if (shapeColor == color) 2.dp else 1.dp,
+                                color = if (shapeColor == color) Violet400 else Color(0xFF44485E),
+                                shape = RoundedCornerShape(15.dp),
+                            )
+                            .clickable { shapeColor = color },
+                    )
+                }
+            }
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(ShapeKind.entries) { kind ->
+                    Column(
+                        Modifier
+                            .width(62.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Ink700)
+                            .clickable { onAddShape(kind, shapeColor) }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(kind.glyph, color = Color(shapeColor), fontSize = 20.sp)
+                        Text(kind.label, color = TextSecondary, fontSize = 9.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+        item { Text("ملصقات سريعة", style = MaterialTheme.typography.titleSmall) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("✨", "🔥", "❤️", "🎬", "⭐", "🎉", "🚀", "💡", "👏", "💯")) { emoji ->
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Ink700)
+                            .clickable { onAddSticker(emoji) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(emoji, style = MaterialTheme.typography.titleMedium) }
+                }
             }
         }
     }

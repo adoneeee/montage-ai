@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -15,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.montagai.app.ui.EditorScreen
 import com.montagai.app.ui.HomeScreen
@@ -80,6 +83,7 @@ private fun MontageApp(onPickMedia: (callback: (List<Uri>) -> Unit) -> Unit) {
     BackHandler(enabled = screen == "settings") { screen = "home" }
     BackHandler(enabled = editorOpen && screen == "home") { editorOpen = false; vm.preview.pause() }
 
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
     when (screen) {
         "settings" -> SettingsScreen(
             aiSettings = aiSettings,
@@ -112,7 +116,13 @@ private fun MontageApp(onPickMedia: (callback: (List<Uri>) -> Unit) -> Unit) {
             )
         }
     }
-    SnackbarHost(hostState = snackbar)
+    SnackbarHost(
+        hostState = snackbar,
+        modifier = androidx.compose.ui.Modifier
+            .align(androidx.compose.ui.Alignment.BottomCenter)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    )
+    }
 }
 
 @Composable
