@@ -1,119 +1,76 @@
-# Montage AI — استوديو المونتاج الذكي
+# Montage AI — استوديو المونتاج الأصلي لأندرويد
 
-محرّر فيديو كامل داخل المتصفح بروح CapCut، مع مساعد ذكاء اصطناعي يتحكّم في المشروع بالكامل (التايملاين، الفيديو، الصوت، النصوص، الترجمات) عبر أدوات Function Calling.
+**مشروع أندرويد أصلي حقيقي** بلغة Kotlin + Jetpack Compose + Media3 + Room، مع مساعد ذكاء اصطناعي ينفّذ أوامر التحرير محلياً عبر Function Calling. لا يوجد WebView ولا HTML داخل التطبيق في الإصدار 2.0.0 فأحدث.
 
-## التشغيل
+- **المعرّف (مجلد البيانات):** `com.montagai.app`
+- **الإصدار الحالي:** `2.0.0` (versionCode 2) · أندرويد 7.0+ (minSdk 24، targetSdk 36)
+- **التحميل:** [MontageAI.apk](https://github.com/adoneeee/montage-ai/releases/latest) أو من مجلد Releases في المستودع.
 
-- **تطبيق أندرويد:** ثبّت `MontageAI.apk` (أندرويد 7.0 فأحدث، حجمه 1.1 ميجابايت).
-- **المتصفح:** افتح `montage-ai.html` مباشرة في Chrome أو Edge (ملف واحد مستقل، يعمل بدون إنترنت وبدون سيرفر).
-- **بيئة التطوير:**
-  ```bash
-  pnpm install
-  pnpm dev      # http://localhost:5173
-  pnpm build    # ينتج dist/index.html كملف واحد
-  ```
-- **المشروع التجريبي:** زر «تجربة مشروع جاهز» ينشئ 4 مشاهد + نصوص + ملصقات + موسيقى (16 ثانية) للتجربة الفورية.
+## المزايا الأساسية
 
-## تطبيق الأندرويد (APK)
+| الجزء | التنفيذ الأصلي |
+| --- | --- |
+| المشاريع | قاعدة **Room** حقيقية (`projects`, `clips`, `media_assets`, `chat_messages`) مع حفظ تلقائي وفتح/تكرار/حذف |
+| الوسائط | استيراد من مدير ملفات الجهاز (فيديو/صور/صوت)، ونسخها إلى تخزين التطبيق الخاص، واستخراج المدة والأبعاد والمصغّرات |
+| المعاينة | **Media3 CompositionPlayer** مع تشغيل/إيقاف وانتقال على التايملاين |
+| التحرير | تايملاين متعدد المسارات: إضافة/قص/تقسيم/تكرار/حذف، trim، سرعة، فلاتر، ألوان، تلاشٍ، إطارات مفتاحية، نصوص وملصقات وترجمات، قوالب جاهزة، قص بالإيقاع (beat cut)، تراجع/إعادة |
+| التصدير | **Media3 Transformer** محلياً بصيغة MP4 (H.264/AAC) بدقة 480/720/1080p ومعدل 24/30/60 fps، مع شريط تقدّم وحفظ مباشر في `التنزيلات/Montage AI/` عبر MediaStore — بدون رفع أي ملف |
+| المفتاح والإعدادات | **EncryptedSharedPreferences** (AES256-GCM + MasterKey) لحفظ مفتاح API والإعدادات مشفّرة على الجهاز، مع زر «اختبار الاتصال» ومسح المفتاح |
+| المساعد الذكي | OpenAI / Gemini / OpenRouter / Groq / DeepSeek / Ollama / مخصص، مع ~20 أداة حقيقية تعدّل المشروع مباشرة وتُسجَّل في سجل المحادثة داخل Room |
+| الواجهة | Material 3 داكنة، RTL عربية بالكامل، شاشة رئيسية للمشاريع + محرّر + لوحة تفاصيل + دردشة الذكاء الاصطناعي + الإعدادات |
 
-`MontageAI.apk` هو التطبيق نفسه داخل غلاف أندرويد أصلي (WebView) — بدون أي طلبات شبكة للأصول:
+## البناء والتطوير
 
-- الاسم: **Montage AI** · المعرّف (اسم البيانات): `com.montagai.app` · الإصدار 1.0.0 · أندرويد 7.0+ (minSdk 24، targetSdk 34).
-- الخطوط العربية مضمّنة داخل التطبيق (IBM Plex Sans Arabic، Cairo، Tajawal، Amiri) فيعمل التحرير بدون إنترنت.
-- **اختيار الوسائط** يفتح مدير ملفات الجهاز (فيديو/صور/صوت، تحديد متعدد).
-- **تحميل الفيديو المصدَّر** يحفظه مباشرة في `التنزيلات/Montage AI/` عبر MediaStore (بدون أذونات على أندرويد 10+).
-- **زر الرجوع** يغلق النافذة أو اللوحة المفتوحة أولاً ثم يخرج من التطبيق، والتطبيق يوقف التشغيل عند مغادرته.
-- أيقونة تكيّفية + شاشة بداية داكنة على أندرويد 12+، ودعم التدوير (تخطيط خاص للوضع الأفقي القصير).
-- مفاتيح API تُحفظ محلياً داخل التطبيق فقط، والتصدير يظهر الصيغ التي يدعمها جهازك (MP4 عادةً على Chrome/WebView الحديث).
-
-### التثبيت على الهاتف
-
-1. انقل `MontageAI.apk` إلى الهاتف (كيبل USB أو أي طريقة نقل ملفات).
-2. افتح الملف من «الملفات» أو «التنزيلات» ووافق على «تثبيت تطبيقات غير معروفة» عند الطلب.
-3. افتح التطبيق، اضغط «تجربة مشروع جاهز» للتجربة، أو «المساعد الذكي ← إعداد مفتاح API» للربط بالمزوّد.
-
-### إعادة البناء
-
-يُبنى الـ APK بدون Gradle (aapt2 + javac + d8 + zipalign + apksigner) عبر سكربت واحد:
+المشروع الأصلي داخل `android-app/` باستخدام Gradle Kotlin DSL:
 
 ```bash
-cd android
-./build.sh            # يبني تطبيق الويب ثم الـ APK → ../MontageAI.apk
-SKIP_WEB=1 ./build.sh # يستخدم dist/index.html الحالي
+cd android-app
+./gradlew assembleDebug     # APK للتجربة
+./gradlew assembleRelease   # APK موقّع → app/build/outputs/apk/release/app-release.apk
 ```
 
-المتطلبات: JDK 17+، وbuild-tools 34، وplatform android-34. المسارات الافتراضية داخل `build.sh`:
-`ANDROID_SDK=/root/android-sdk` و`BUILD_TOOLS=$ANDROID_SDK/android-14` و`PLATFORM_JAR=$ANDROID_SDK/android-34/android.jar` (عدّلها حسب جهازك).
+المتطلبات: **JDK 21**، Android SDK (`platforms;android-36` + `build-tools;36.0.0`)، و`ANDROID_HOME` مضبوط.
 
-- مفتاح التوقيع: `android/keystore/montage-release.keystore` (كلمة السر `montage2025`، الاسم المستعار `montage`). احتفظ به — أي تحديث لاحق يجب أن يُوقَّع به نفس المفتاح. للنشر على Google Play استبدله بمفتاحك الخاص.
-- كود الغلاف: `android/src/com/montagai/app/MainActivity.java` (خدمة الأصول عبر `https://appassets.androidplatform.net`، جسر الحفظ `AndroidApp`، منتقي الملفات، زر الرجوع).
-- جسر الويب: `src/lib/android.ts` + `src/fonts.css` + `public/fonts/`.
+مفتاح التوقيع: `android/keystore/montage-release.keystore` (الاسم المستعار `montage`، كلمة السر `montage2025`). **احتفظ بهذا الملف**؛ كل تحديث يُوقَّع بنفس المفتاح ليُثبَّت فوق الإصدار السابق بدون إزالة التطبيق. بصمة الشهادة: `071e2d84…`.
 
-## ربط المساعد الذكي
-
-1. افتح «المساعد الذكي» ثم «إعداد مفتاح API».
-2. اختر المزوّد: OpenAI، Google Gemini، OpenRouter، Groq، DeepSeek، Ollama (محلي بدون مفتاح)، أو «مخصص» لأي واجهة متوافقة مع OpenAI.
-3. أدخل الرابط واسم النموذج والمفتاح، اضغط «اختبار الاتصال» ثم «حفظ».
-4. المفتاح يُحفظ في `localStorage` داخل متصفحك فقط ولا يُرسل إلا إلى المزوّد الذي اخترته.
-
-بعدها اكتب طلبك بلغة طبيعية (عربي أو إنجليزي)، مثل: «اصنع مونتاجاً سينمائياً قصيراً مع عنوان وترجمة»، وسيقوم المساعد بالتنفيذ خطوة بخطوة، وكل جولة تُسجَّل كخطوة تراجع واحدة.
-
-### أدوات المساعد (21 أداة)
-
-قراءة حالة المشروع والمكتبة · إضافة مقاطع · بناء مونتاج متسلسل · إضافة نص/ملصق/ترجمات · تعديل أي خاصية للمقطع (فلتر، ألوان، حركة، سرعة، صوت…) · قص/تحريك/تقسيم/حذف/تكرار · إدارة المسارات · إعدادات المشروع · النسخ التلقائي (Whisper) · توليد تعليق صوتي (TTS).
-
-## المزايا
-
-- **معاينة حيّة** على Canvas بدقة 16:9 / 9:16 / 1:1 / 4:5 مع فلاتر وألوان وحركات دخول/خروج.
-- **تايملاين متعدد المسارات:** سحب، قص من الحواف، تقسيم، تكرار، مغناطيسية، تكبير 16–320 بكسل/ثانية، أشكال موجية للصوت ومصغّرات للفيديو.
-- **استيراد حقيقي:** MP4/MOV/WEBM/MP3/WAV/JPG/PNG مع استخراج المدة والأبعاد والمصغّرات.
-- **تصدير فيديو:** MP4 (H.264 + Opus) أو WebM مع اختيار 720p/1080p و30/60 إطاراً، وتسجيل بالزمن الحقيقي عبر `MediaRecorder`، ثم تنزيل الملف أو إضافته للمكتبة.
-- **حفظ تلقائي:** المشروع في `localStorage` والوسائط في `IndexedDB`، مع تراجع/إعادة (حتى 60 خطوة).
-- **اختصارات:** Space تشغيل/إيقاف · S تقسيم · Delete حذف · Ctrl+D تكرار · Ctrl+Z تراجع · Ctrl+Shift+Z إعادة · الأسهم تنقّل · Esc إغلاق.
-- **واجهة عربية RTL** بتصميم داكن أنيق، وتخطيط متجاوب حتى شاشات الجوال.
-
-## ملاحظات وحدود
-
-- التصدير بالزمن الحقيقي: فيديو مدته دقيقة يستغرق نحو دقيقة للتصدير.
-- صيغة MP4 (H.264) متاحة في Chrome/Edge؛ المتصفحات الأخرى قد تنتج WebM فقط. تظهر الصيغ المدعومة تلقائياً في نافذة التصدير.
-- بعض المزوّدين يمنعون الطلبات من المتصفح (CORS)؛ استخدم مزوّداً يسمح بذلك أو بروكسي خاصاً بك.
-- النسخ التلقائي والتعليق الصوتي يحتاجان مزوّداً يدعم `/audio/transcriptions` و`/audio/speech` (مثل OpenAI)؛ وإلا ستظهر رسالة خطأ واضحة.
-- النموذج المختار يجب أن يدعم استدعاء الأدوات (Function Calling)، مثل `gpt-4o-mini` أو `gemini-2.5-flash`.
-
-## البنية
+### بنية الكود
 
 ```
-index.html            صفحة الدخول (RTL + خطوط عربية)
-src/main.tsx, App.tsx, styles.css, fonts.css, types.ts, store.ts
-src/lib/               constants · utils · timeline · media · renderer · engine · ai · db · android
-src/components/        TopBar · MediaPanel · Preview · Inspector · Timeline · AIPanel · SettingsModal · ExportModal · Toasts
-public/fonts/          الخطوط العربية المضمّنة (woff2)
-vite.config.ts         بناء ملف واحد عبر vite-plugin-singlefile
-
-android/
-  AndroidManifest.xml              الغلاف (com.montagai.app، minSdk 24، targetSdk 34)
-  src/com/montagai/app/MainActivity.java
-  res/                             الأيقونات، السمة الداكنة، شاشة البداية
-  keystore/montage-release.keystore
-  build.sh                         بناء APK كامل بدون Gradle
-MontageAI.apk                      التطبيق الجاهز للتثبيت
-montage-ai.html                    نفس التطبيق للمتصفح (ملف واحد)
-scripts/release.sh                 رفع إصدار جديد (Commit + Tag + APK + Release)
-.github/workflows/release.yml      بناء ونشر الريليز تلقائياً عند Push لـ v*
+android-app/
+  settings.gradle.kts, build.gradle.kts, gradle.properties, gradlew
+  app/build.gradle.kts                         AGP 9.5.3 · Kotlin 2.3.10 · Compose BOM
+  app/src/main/AndroidManifest.xml
+  app/src/main/java/com/montagai/app/
+    MainActivity.kt, MontageApplication.kt, EditorViewModel.kt
+    data/     EditorModels · ProjectDatabase (Room) · ProjectRepository · SecureSettings
+    editor/   TimelineEngine · NativeComposer · NativeExporter · PreviewController
+    ai/       AiAssistant (Function Calling + تنفيذ الأدوات الأصلية)
+    ui/       HomeScreen · EditorScreen · TimelineView · InspectorPanel · AiChatPanel ·
+              SettingsScreen · Components · theme/Theme
+legacy (v1.0.0):
+  index.html, src/, android/, montage-ai.html   نسخة WebView القديمة (محتفظ بها للمرجعية)
+MontageAI.apk                                   أحدث APK أصلي موقّع وجاهز للتثبيت
+scripts/release.sh                              رفع إصدار جديد (Commit + Tag + APK + Release)
+.github/workflows/release.yml                   بناء ونشر الريليز تلقائياً عند Push لـ v*
 ```
 
 ## GitHub والتحديثات
 
-- المستودع: https://github.com/adoneeee/montage-ai
-- الإصدار الحالي: **v1.0.0** — تحميل الـ APK من [Releases](https://github.com/adoneeee/montage-ai/releases/tag/v1.0.0).
-- **قاعدة العمل:** كل تعديل على المشروع يُرفع إلى GitHub، وعند كل إصدار جديد يُبنى `MontageAI.apk` ويُنشر كـ Release يحمل نفس رقم الإصدار.
-- لإصدار تحديث محلياً:
-  ```bash
-  ./scripts/release.sh 1.0.1 "وصف التحديث"
-  ```
-  أو ارفع Tag يبدأ بـ `v` (مثل `v1.0.1`) وسيتولى `.github/workflows/release.yml` البناء والنشر تلقائياً.
-- للحفاظ على نفس توقيع الـ APK في الريليزات القادمة، أضف في إعدادات المستودع → Secrets and variables → Actions سراً باسم `KEYSTORE_BASE64` قيمته:
-  ```bash
-  base64 -w0 android/keystore/montage-release.keystore
-  ```
-  بدونه سيولّد سيرفر Actions مفتاح توقيع جديداً، وسيحتاج المستخدمون لإزالة التطبيق القديم قبل تثبيت التحديث.
+- المستودع: https://github.com/adoneeee/montage-ai (الفرع `main`)
+- الإصدار `v1.0.0`: النسخة الأولى (WebView) مع `MontageAI.apk` + `montage-ai.html`
+- الإصدار `v2.0.0`: **المشروع الأصلي Kotlin/Compose** مع `MontageAI.apk`
+- **قاعدة العمل:** كل تعديل يُرفع إلى GitHub، وكل إصدار جديد يُنشر الـ APK الموقّع في Releases.
+
+لإصدار تحديث محلياً:
+
+```bash
+./scripts/release.sh 2.0.1 "وصف التحديث"
+```
+
+أو ارفع Tag يبدأ بـ `v` (مثل `v2.0.1`) ويتولى `.github/workflows/release.yml` البناء والنشر تلقائياً. سر التوقيع `KEYSTORE_BASE64` محفوظ مسبقاً في Actions ويطابق بصمة `v1.0.0`، لذا التحديث من `v1.0.0` إلى `v2.0.0` يتم فوق التثبيت الحالي دون فقدان المعرّف.
+
+## ملاحظات
+
+- التطبيق يعمل محلياً بالكامل؛ الاتصال بالإنترنت مطلوب فقط عند استخدام مساعد ذكاء اصطناعي سحابي (أو Ollama محلياً على الشبكة).
+- مفتاح API لا يُخزَّن بنص عادي ولا يُرسل إلا إلى المزوّد الذي تختاره.
+- لتثبيت APK يدوياً: انقله للهاتف، افتحه من «الملفات»، ووافق على «تثبيت تطبيقات غير معروفة» عند الطلب.

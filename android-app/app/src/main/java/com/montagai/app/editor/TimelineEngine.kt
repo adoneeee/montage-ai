@@ -1,0 +1,205 @@
+package com.montagai.app.editor
+
+import com.montagai.app.data.AspectRatio
+import com.montagai.app.data.ClipType
+import com.montagai.app.data.EditorProject
+import com.montagai.app.data.FilterPreset
+import com.montagai.app.data.Keyframe
+import com.montagai.app.data.MediaAsset
+import com.montagai.app.data.TextPreset
+import com.montagai.app.data.TimelineClip
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+
+/** Pure timeline editing logic, independent of Android UI and storage. */
+object TimelineEngine {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    const val TRACK_TEXT = 2
+    const val TRACK_OVERLAY = 1
+    const val TRACK_MAIN = 0
+    const val TRACK_AUDIO = -1
+
+    fun durationMs(project: EditorProject): Long =
+        project.clips.maxOfOrNull { it.startMs + it.durationMs } ?: 0L
+
+    fun sortedClips(project: EditorProject): List<TimelineClip> =
+        project.clips.sortedWith(compareBy<TimelineClip> { it.trackIndex }.thenBy { it.startMs })
+
+    /** Places a clip, shifting to the next free slot on its track when needed. */
+    fun addClip(project: EditorProject, clip: TimelineClip, allowOverlap: Boolean = false): TimelineClip {
+        var start = max(0L, clip.startMs)
+        val track = clip.trackIndex
+        if (!allowOverlap && clip.type != ClipType.TEXT && clip.type != ClipType.STICKER) {
+            val occupied = project.clips
+                .filter { it.trackIndex == track && it.type != ClipType.TEXT && it.type != ClipType.STICKER }
+                .sortedBy { it.startMs }
+            var guard = 0
+            while (occupied.any { start < it.startMs + it.durationMs && start + clip.durationMs > it.startMs } && guard++ < 200) {
+                start = occupied.filter { it.startMs + it.durationMs > start }.minOfOrNull { it.startMs + it.durationMs } ?: start
+            }
+        }
+        return clip.copy(id = clip.id.ifBlank { uid() }, projectId = project.id, startMs = start)
+    }
+
+    fun clipFromMedia(project: EditorProject, asset: MediaAsset, startMs: Long? = null, durationMs: Long? = null): TimelineClip? {
+        val track = when (asset.type) {
+            ClipType.AUDIO -> TRACK_AUDIO
+            ClipType.IMAGE -> TRACK_OVERLAY
+            else -> TRACK_MAIN
+        }
+        val defaultDuration = when (asset.type) {
+            ClipType.IMAGE -> 4000L
+            ClipType.VIDEO, ClipType.AUDIO -> asset.durationMs.takeIf { it > 0 } ?: 5000L
+            else -> 4000L
+        }
+        val dur = max(200L, min(durationMs ?: defaultDuration, asset.durationMs.takeIf { it > 0 && asset.type != ClipType.IMAGE } ?: Long.MAX_VALUE))
+        return addClip(
+            project,
+            TimelineClip(
+                projectId = project.id,
+                type = asset.type,
+                mediaId = asset.id,
+                trackIndex = track,
+                startMs = startMs ?: durationMs(project),
+                durationMs = dur,
+            ),
+        )
+    }
+
+    fun textClip(project: EditorProject, text: String, preset: TextPreset, startMs: Long? = null, durationMs: Long = 3000L): TimelineClip =
+        TimelineClip(
+            projectId = project.id,
+            type = ClipType.TEXT,
+            trackIndex = TRACK_TEXT,
+            startMs = startMs ?: project.playheadMs,
+            durationMs = durationMs,
+            text = text,
+            fontSize = preset.fontSize,
+            bold = preset.bold,
+            y = preset.y,
+        )
+
+    fun splitClip(project: EditorProject, clipId: String, atMs: Long): List<TimelineClip> {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return emptyList()
+        val local = atMs - clip.startMs
+        if (local <= 150L || local >= clip.durationMs - 150L) return emptyList()
+        val first = clip.copy(durationMs = local)
+        val second = clip.copy(
+            id = uid(),
+            startMs = clip.startMs + local,
+            durationMs = clip.durationMs - local,
+            sourceStartMs = clip.sourceStartMs + (local * clip.speed).roundToLong(),
+            fadeInMs = 0L,
+        )
+        return listOf(first, second)
+    }
+
+    fun trimClip(project: EditorProject, clipId: String, edge: String, newTimeMs: Long): TimelineClip? {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return null
+        val minDur = 250L
+        return when (edge) {
+            "start" -> {
+                val end = clip.startMs + clip.durationMs
+                val start = min(newTimeMs, end - minDur).coerceAtLeast(0L)
+                val delta = start - clip.startMs
+                clip.copy(
+                    startMs = start,
+                    durationMs = end - start,
+                    sourceStartMs = max(0L, clip.sourceStartMs + (delta * clip.speed).roundToLong()),
+                )
+            }
+            "end" -> {
+                val newDur = max(minDur, newTimeMs - clip.startMs)
+                clip.copy(durationMs = newDur)
+            }
+            else -> null
+        }
+    }
+
+    fun moveClip(project: EditorProject, clipId: String, newStartMs: Long, newTrack: Int? = null): TimelineClip? {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return null
+        return clip.copy(startMs = max(0L, newStartMs), trackIndex = newTrack ?: clip.trackIndex)
+    }
+
+    fun beatCut(project: EditorProject, clipId: String, bpm: Int = 120): List<TimelineClip> {
+        val clip = project.clips.firstOrNull { it.id == clipId } ?: return emptyList()
+        val beatMs = (60_000.0 / bpm.coerceIn(40, 240)).roundToLong()
+        if (beatMs < 300L || clip.durationMs < beatMs * 2) return emptyList()
+        val result = mutableListOf<TimelineClip>()
+        var cursor = clip.startMs
+        var index = 0
+        while (cursor < clip.startMs + clip.durationMs - 300L) {
+            val len = min(beatMs, clip.startMs + clip.durationMs - cursor)
+            result += clip.copy(
+                id = uid(),
+                startMs = cursor,
+                durationMs = len,
+                sourceStartMs = clip.sourceStartMs + (index * beatMs * clip.speed).roundToLong(),
+                transitionMs = if (index > 0) 150L else 0L,
+            )
+            cursor += len
+            index++
+        }
+        return result
+    }
+
+    fun addKeyframe(clip: TimelineClip, tMs: Long, props: Map<String, Float>): TimelineClip {
+        val list = parseKeyframes(clip.keyframesJson).toMutableList()
+        val local = tMs.coerceIn(0L, clip.durationMs)
+        val idx = list.indexOfFirst { kotlin.math.abs(it.tMs - local) < 100L }
+        val base = if (idx >= 0) list[idx] else Keyframe(id = uid(), tMs = local, x = clip.x, y = clip.y, scale = clip.scale, rotation = clip.rotation, opacity = 1f, volume = clip.volume)
+        val updated = base.copy(
+            x = props["x"] ?: base.x,
+            y = props["y"] ?: base.y,
+            scale = props["scale"] ?: base.scale,
+            rotation = props["rotation"] ?: base.rotation,
+            opacity = props["opacity"] ?: base.opacity,
+            volume = props["volume"] ?: base.volume,
+        )
+        if (idx >= 0) list[idx] = updated else list.add(updated)
+        return clip.copy(keyframesJson = json.encodeToString(list.sortedBy { it.tMs }))
+    }
+
+    fun parseKeyframes(raw: String): List<Keyframe> = runCatching { json.decodeFromString<List<Keyframe>>(raw) }.getOrDefault(emptyList())
+
+    fun createMontage(project: EditorProject, assetIds: List<String>, shotDurationMs: Long = 4000L): List<TimelineClip> {
+        val byId = project.media.associateBy { it.id }
+        val result = mutableListOf<TimelineClip>()
+        var cursor = 0L
+        for (id in assetIds) {
+            val asset = byId[id] ?: continue
+            val clip = clipFromMedia(project, asset, cursor, shotDurationMs) ?: continue
+            result += clip.copy(trackIndex = TRACK_MAIN)
+            cursor += clip.durationMs
+        }
+        return result
+    }
+
+    fun applyTemplate(project: EditorProject, templateId: String): Pair<List<TimelineClip>, AspectRatio> {
+        val aspect = when (templateId) {
+            "reels" -> AspectRatio.NINE_SIXTEEN
+            "youtube" -> AspectRatio.SIXTEEN_NINE
+            "square" -> AspectRatio.ONE_ONE
+            else -> project.aspect
+        }
+        val clips = project.clips.map { c ->
+            when (templateId) {
+                "cinematic" -> c.copy(filter = FilterPreset.CINEMATIC, fadeInMs = 350L, fadeOutMs = 350L)
+                "vivid" -> c.copy(filter = FilterPreset.VIVID)
+                "noir" -> c.copy(filter = FilterPreset.NOIR)
+                "warm" -> c.copy(filter = FilterPreset.WARM)
+                "fade" -> c.copy(filter = FilterPreset.FADE, fadeInMs = 500L, fadeOutMs = 500L)
+                else -> c
+            }
+        }
+        return clips to aspect
+    }
+
+    fun uid(): String = UUID.randomUUID().toString()
+}

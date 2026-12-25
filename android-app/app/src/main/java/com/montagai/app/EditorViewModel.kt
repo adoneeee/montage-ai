@@ -1,0 +1,594 @@
+package com.montagai.app
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.montagai.app.ai.AiAssistant
+import com.montagai.app.ai.EditorActions
+import com.montagai.app.ai.ToolResult
+import com.montagai.app.data.AiSettings
+import com.montagai.app.data.AspectRatio
+import com.montagai.app.data.ClipType
+import com.montagai.app.data.ChatMessage
+import com.montagai.app.data.EditorProject
+import com.montagai.app.data.ExportSettings
+import com.montagai.app.data.FilterPreset
+import com.montagai.app.data.MediaAsset
+import com.montagai.app.data.ProjectRepository
+import com.montagai.app.data.SecureSettings
+import com.montagai.app.data.TextPreset
+import com.montagai.app.data.TimelineClip
+import com.montagai.app.editor.ExportState
+import com.montagai.app.editor.NativeComposer
+import com.montagai.app.editor.NativeExporter
+import com.montagai.app.editor.PreviewController
+import com.montagai.app.editor.TimelineEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+class EditorViewModel(
+    private val appContext: Context,
+    private val repository: ProjectRepository,
+    private val secure: SecureSettings,
+) : ViewModel(), EditorActions {
+
+    val preview = PreviewController(appContext)
+    private val exporter = NativeExporter(appContext, NativeComposer(appContext))
+    private val ai = AiAssistant(this)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _project = MutableStateFlow(EditorProject())
+    val project: StateFlow<EditorProject> = _project.asStateFlow()
+
+    private val _projects = MutableStateFlow<List<EditorProject>>(emptyList())
+    val projects: StateFlow<List<EditorProject>> = _projects.asStateFlow()
+
+    private val _selectedClipId = MutableStateFlow<String?>(null)
+    val selectedClipId: StateFlow<String?> = _selectedClipId.asStateFlow()
+
+    val selectedClip: StateFlow<TimelineClip?> = combine(_project, _selectedClipId) { p, id ->
+        p.clips.firstOrNull { it.id == id }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _aiSettings = MutableStateFlow(secure.loadAiSettings())
+    val aiSettings: StateFlow<AiSettings> = _aiSettings.asStateFlow()
+
+    private val _chat = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val chat: StateFlow<List<ChatMessage>> = _chat.asStateFlow()
+
+    private val _aiBusy = MutableStateFlow(false)
+    val aiBusy: StateFlow<Boolean> = _aiBusy.asStateFlow()
+
+    private val _aiStatus = MutableStateFlow("")
+    val aiStatus: StateFlow<String> = _aiStatus.asStateFlow()
+
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _exportState: StateFlow<ExportState> = exporter.state
+    val exportState: StateFlow<ExportState> = _exportState
+
+    private val _exportSettings = MutableStateFlow(
+        ExportSettings(resolution = secure.exportResolution, fps = secure.exportFps, bitrateMbps = secure.exportBitrateMbps)
+    )
+    val exportSettings: StateFlow<ExportSettings> = _exportSettings.asStateFlow()
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    private val past = ArrayDeque<EditorProject>()
+    private val future = ArrayDeque<EditorProject>()
+    private var saveJob: Job? = null
+    private var progressJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            refreshProjects()
+            val last = secure.lastProjectId
+            val target = _projects.value.firstOrNull { it.id == last } ?: _projects.value.firstOrNull()
+            if (target != null) openProject(target.id) else createProject()
+        }
+        progressJob = viewModelScope.launch {
+            while (true) {
+                delay(250L)
+                exporter.pollProgress()
+                preview.tick()
+            }
+        }
+    }
+
+    fun notify(message: String) {
+        _toast.value = message
+        viewModelScope.launch {
+            delay(3200L)
+            if (_toast.value == message) _toast.value = null
+        }
+    }
+
+    fun consumeToast() { _toast.value = null }
+
+    suspend fun refreshProjects() {
+        _projects.value = repository.listProjects()
+    }
+
+    fun createProject(name: String = "مشروع جديد") = viewModelScope.launch {
+        val p = repository.createProject(name)
+        _projects.value = repository.listProjects()
+        openProject(p.id)
+        notify("تم إنشاء مشروع جديد")
+    }
+
+    fun createDemoProject() = viewModelScope.launch {
+        _busy.value = true
+        val p = repository.createDemoProject()
+        _projects.value = repository.listProjects()
+        openProject(p.id)
+        _busy.value = false
+        notify("تم تجهيز المشروع التجريبي")
+    }
+
+    fun openProject(id: String) = viewModelScope.launch {
+        val loaded = repository.loadProject(id) ?: return@launch
+        _project.value = loaded
+        secure.lastProjectId = id
+        past.clear(); future.clear()
+        updateUndoFlags()
+        _selectedClipId.value = null
+        _chat.value = repository.loadChat(id)
+        preview.setComposition(loaded, _exportSettings.value)
+        preview.pause()
+    }
+
+    fun duplicateProject(id: String) = viewModelScope.launch {
+        val copy = repository.duplicateProject(id)
+        _projects.value = repository.listProjects()
+        if (copy != null) { openProject(copy.id); notify("تم نسخ المشروع") }
+    }
+
+    fun deleteProject(id: String) = viewModelScope.launch {
+        repository.deleteProject(id)
+        _projects.value = repository.listProjects()
+        if (_project.value.id == id) {
+            val next = _projects.value.firstOrNull()
+            if (next != null) openProject(next.id) else createProject()
+        }
+        notify("تم حذف المشروع")
+    }
+
+    fun importMedia(uris: List<Uri>) = viewModelScope.launch {
+        if (uris.isEmpty()) return@launch
+        _busy.value = true
+        val projectId = _project.value.id
+        val imported = repository.importMedia(projectId, uris)
+        mutate { it.copy(media = imported) }
+        _busy.value = false
+        notify("تم استيراد ${uris.size} ملف")
+    }
+
+    fun addMediaToTimeline(mediaId: String) {
+        val asset = _project.value.media.firstOrNull { it.id == mediaId } ?: return
+        val clip = TimelineEngine.clipFromMedia(_project.value, asset) ?: return
+        mutate { p -> p.copy(clips = p.clips + TimelineEngine.addClip(p, clip)) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun selectClip(id: String?) { _selectedClipId.value = id }
+
+    fun addText(text: String, preset: TextPreset, startMs: Long? = null, durationMs: Long = 3000L) {
+        val clip = TimelineEngine.textClip(_project.value, text, preset, startMs, durationMs)
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun addStickerUi(emoji: String, startMs: Long? = null, durationMs: Long = 2500L) {
+        val clip = TimelineClip(
+            projectId = _project.value.id,
+            type = ClipType.STICKER,
+            trackIndex = TimelineEngine.TRACK_TEXT,
+            startMs = startMs ?: _project.value.playheadMs,
+            durationMs = durationMs,
+            text = emoji,
+            fontSize = 110,
+            y = 0.32f,
+        )
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        _selectedClipId.value = clip.id
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun updateClip(clipId: String, patch: (TimelineClip) -> TimelineClip) {
+        mutate { p ->
+            p.copy(clips = p.clips.map { if (it.id == clipId) patch(it) else it })
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun deleteClipUi(clipId: String) {
+        val clip = _project.value.clips.firstOrNull { it.id == clipId } ?: return
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != clipId }) }
+        if (_selectedClipId.value == clipId) _selectedClipId.value = null
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun duplicateClipUi(clipId: String) {
+        val clip = _project.value.clips.firstOrNull { it.id == clipId } ?: return
+        val copy = clip.copy(id = TimelineEngine.uid(), startMs = clip.startMs + clip.durationMs)
+        mutate { p -> p.copy(clips = p.clips + copy) }
+        _selectedClipId.value = copy.id
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun splitAtPlayhead(clipId: String? = null, atMs: Long = preview.positionMs.value) {
+        val id = clipId ?: _selectedClipId.value ?: return
+        val parts = TimelineEngine.splitClip(_project.value, id, atMs)
+        if (parts.isEmpty()) { notify("المؤشر خارج نطاق المقطع"); return }
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != id } + parts) }
+        _selectedClipId.value = parts.last().id
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تم تقسيم المقطع")
+    }
+
+    fun setPlayheadUi(ms: Long) {
+        _project.update { it.copy(playheadMs = ms.coerceAtLeast(0L)) }
+        preview.seekTo(ms)
+    }
+
+    fun updateProjectSettings(patch: (EditorProject) -> EditorProject) {
+        mutate(patch)
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun updateExportSettings(patch: (ExportSettings) -> ExportSettings) {
+        _exportSettings.update(patch)
+        val s = _exportSettings.value
+        secure.exportResolution = s.resolution
+        secure.exportFps = s.fps
+        secure.exportBitrateMbps = s.bitrateMbps
+        preview.setComposition(_project.value, s)
+    }
+
+    fun applyTemplateUi(templateId: String) {
+        val (clips, aspect) = TimelineEngine.applyTemplate(_project.value, templateId)
+        mutate { p -> p.copy(clips = clips, aspect = aspect) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تم تطبيق القالب")
+    }
+
+    fun beatCutUi(clipId: String, bpm: Int) {
+        val base = _project.value.clips.firstOrNull { it.id == clipId } ?: return
+        val parts = TimelineEngine.beatCut(_project.value, clipId, bpm)
+        if (parts.isEmpty()) { notify("المقطع قصير جداً لالتقطيع الإيقاعي"); return }
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != base.id } + parts) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تم التقطيع على إيقاع $bpm BPM (${parts.size} مقاطع)")
+    }
+
+    fun addKeyframeUi(clipId: String, tMs: Long, props: Map<String, Float>) {
+        mutate { p ->
+            p.copy(clips = p.clips.map { if (it.id == clipId) TimelineEngine.addKeyframe(it, tMs, props) else it })
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    fun undo() {
+        val prev = past.removeLastOrNull() ?: return
+        future.addLast(_project.value)
+        _project.value = prev
+        updateUndoFlags()
+        scheduleSave()
+        preview.setComposition(prev, _exportSettings.value)
+    }
+
+    fun redo() {
+        val next = future.removeLastOrNull() ?: return
+        past.addLast(_project.value)
+        _project.value = next
+        updateUndoFlags()
+        scheduleSave()
+        preview.setComposition(next, _exportSettings.value)
+    }
+
+    private fun mutate(fn: (EditorProject) -> EditorProject) {
+        val before = _project.value
+        val after = fn(before)
+        if (after == before) return
+        past.addLast(before)
+        if (past.size > 60) past.removeFirst()
+        future.clear()
+        _project.value = after
+        updateUndoFlags()
+        scheduleSave()
+    }
+
+    private fun updateUndoFlags() {
+        _canUndo.value = past.isNotEmpty()
+        _canRedo.value = future.isNotEmpty()
+    }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        val snapshot = _project.value
+        saveJob = viewModelScope.launch {
+            delay(450L)
+            repository.saveProject(snapshot)
+            refreshProjects()
+        }
+    }
+
+    fun saveAiSettings(settings: AiSettings) {
+        secure.saveAiSettings(settings)
+        _aiSettings.value = settings
+        notify("تم حفظ إعدادات الذكاء الاصطناعي بشكل مشفّر ✓")
+    }
+
+    fun clearApiKey() {
+        secure.clearApiKey()
+        _aiSettings.value = _aiSettings.value.copy(apiKey = "")
+        notify("تم مسح مفتاح API")
+    }
+
+    suspend fun testAiConnection(): Result<String> = ai.testConnection(_aiSettings.value)
+
+    fun sendAiMessage(text: String) = viewModelScope.launch {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || _aiBusy.value) return@launch
+        if (_aiSettings.value.apiKey.isBlank() && _aiSettings.value.provider != com.montagai.app.data.AiProvider.OLLAMA) {
+            notify("أدخل مفتاح API أولاً في الإعدادات")
+            return@launch
+        }
+        val projectId = _project.value.id
+        val user = ChatMessage(id = TimelineEngine.uid(), projectId = projectId, role = "user", content = trimmed)
+        _chat.value = _chat.value + user
+        repository.appendChat(user)
+        _aiBusy.value = true
+        _aiStatus.value = "جارٍ التفكير..."
+        val history = _chat.value.dropLast(1).map { it.role to it.content }
+        val result = ai.chat(_aiSettings.value, history, trimmed) { _aiStatus.value = it }
+        _aiBusy.value = false
+        _aiStatus.value = ""
+        result.onSuccess { (reply, summary) ->
+            val bot = ChatMessage(id = TimelineEngine.uid(), projectId = projectId, role = "assistant", content = reply, toolSummary = summary)
+            _chat.value = _chat.value + bot
+            repository.appendChat(bot)
+        }.onFailure { error ->
+            val err = ChatMessage(id = TimelineEngine.uid(), projectId = projectId, role = "assistant", content = "⚠️ ${error.message}")
+            _chat.value = _chat.value + err
+            repository.appendChat(err)
+        }
+    }
+
+    fun clearChat() = viewModelScope.launch {
+        repository.clearChat(_project.value.id)
+        _chat.value = emptyList()
+    }
+
+    fun startExport() {
+        if (_exportState.value.running) return
+        saveNow()
+        exporter.export(_project.value, _exportSettings.value) { state ->
+            if (state.error != null) notify(state.error)
+            else if (state.outputPath != null) notify(state.message)
+        }
+    }
+
+    fun cancelExport() = exporter.cancel()
+
+    private fun saveNow() = viewModelScope.launch { repository.saveProject(_project.value) }
+
+    override fun onCleared() {
+        progressJob?.cancel()
+        saveJob?.cancel()
+        preview.release()
+        super.onCleared()
+    }
+
+    /* -------------------- EditorActions (AI tool bridge) -------------------- */
+
+    override fun currentStateJson(): String {
+        val p = _project.value
+        return buildJsonObject {
+            put("id", p.id)
+            put("name", p.name)
+            put("aspect", p.aspect.name)
+            put("fps", p.fps)
+            put("duration_ms", TimelineEngine.durationMs(p))
+            put("playhead_ms", preview.positionMs.value)
+            putJsonArray("media") {
+                p.media.forEach { add(buildJsonObject {
+                    put("id", it.id); put("name", it.name); put("type", it.type.serialized)
+                    put("duration_ms", it.durationMs)
+                }) }
+            }
+            putJsonArray("clips") {
+                p.clips.forEach { c -> add(buildJsonObject {
+                    put("id", c.id); put("type", c.type.serialized); put("media_id", c.mediaId)
+                    put("track", c.trackIndex); put("start_ms", c.startMs); put("duration_ms", c.durationMs)
+                    put("source_start_ms", c.sourceStartMs); put("text", c.text); put("filter", c.filter.name)
+                    put("x", c.x); put("y", c.y); put("speed", c.speed); put("volume", c.volume)
+                }) }
+            }
+        }.toString()
+    }
+
+    override fun addClip(mediaId: String, trackIndex: Int?, startMs: Long?, durationMs: Long?): ToolResult {
+        val asset = _project.value.media.firstOrNull { it.id == mediaId }
+            ?: return ToolResult(false, "media_id غير موجود: $mediaId")
+        val base = TimelineEngine.clipFromMedia(_project.value, asset, startMs, durationMs)
+            ?: return ToolResult(false, "تعذّر إنشاء المقطع")
+        val clip = TimelineEngine.addClip(_project.value, base.copy(trackIndex = trackIndex ?: base.trackIndex))
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تمت إضافة المقطع", buildJsonObject { put("clip_id", clip.id) })
+    }
+
+    override fun createMontage(mediaIds: List<String>, shotDurationMs: Long): ToolResult {
+        val clips = TimelineEngine.createMontage(_project.value, mediaIds, shotDurationMs)
+        if (clips.isEmpty()) return ToolResult(false, "لا توجد وسائط صالحة")
+        mutate { p -> p.copy(clips = p.clips + clips) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم إنشاء مونتاج من ${clips.size} لقطات", buildJsonObject {
+            putJsonArray("clip_ids") { clips.forEach { add(it.id) } }
+            put("duration_ms", TimelineEngine.durationMs(_project.value))
+        })
+    }
+
+    override fun addText(text: String, preset: String, startMs: Long?, durationMs: Long, x: Float?, y: Float?, fontSize: Int?, color: String?): ToolResult {
+        val p = runCatching { TextPreset.valueOf(preset.uppercase()) }.getOrDefault(TextPreset.TITLE)
+        var clip = TimelineEngine.textClip(_project.value, text, p, startMs, durationMs)
+        if (x != null) clip = clip.copy(x = x.coerceIn(0f, 1f))
+        if (y != null) clip = clip.copy(y = y.coerceIn(0f, 1f))
+        if (fontSize != null) clip = clip.copy(fontSize = fontSize.coerceIn(12, 300))
+        if (color != null) runCatching { clip = clip.copy(textColor = android.graphics.Color.parseColor(color).toLong()) }
+        mutate { state -> state.copy(clips = state.clips + clip) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تمت إضافة النص", buildJsonObject { put("clip_id", clip.id) })
+    }
+
+    override fun addSticker(emoji: String, startMs: Long?, durationMs: Long): ToolResult {
+        val clip = TimelineClip(
+            projectId = _project.value.id, type = ClipType.STICKER, trackIndex = TimelineEngine.TRACK_TEXT,
+            startMs = startMs ?: preview.positionMs.value, durationMs = durationMs, text = emoji, fontSize = 110, y = 0.32f,
+        )
+        mutate { p -> p.copy(clips = p.clips + clip) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تمت إضافة الملصق", buildJsonObject { put("clip_id", clip.id) })
+    }
+
+    override fun updateClip(clipId: String, patch: JsonObject): ToolResult {
+        val target = _project.value.clips.firstOrNull { it.id == clipId }
+            ?: return ToolResult(false, "clip_id غير موجود")
+        val updated = target.copy(
+            text = patch["text"]?.toString()?.trim('"') ?: target.text,
+            x = patch["x"]?.toString()?.toFloatOrNull()?.coerceIn(0f, 1f) ?: target.x,
+            y = patch["y"]?.toString()?.toFloatOrNull()?.coerceIn(0f, 1f) ?: target.y,
+            scale = patch["scale"]?.toString()?.toFloatOrNull()?.coerceIn(0.1f, 5f) ?: target.scale,
+            rotation = patch["rotation"]?.toString()?.toFloatOrNull() ?: target.rotation,
+            speed = patch["speed"]?.toString()?.toFloatOrNull()?.coerceIn(0.25f, 4f) ?: target.speed,
+            volume = patch["volume"]?.toString()?.toFloatOrNull()?.coerceIn(0f, 2f) ?: target.volume,
+            fontSize = patch["font_size"]?.toString()?.toIntOrNull() ?: target.fontSize,
+            filter = patch["filter"]?.toString()?.trim('"')?.let { runCatching { FilterPreset.valueOf(it.uppercase()) }.getOrNull() } ?: target.filter,
+            startMs = patch["start_ms"]?.toString()?.toLongOrNull()?.coerceAtLeast(0L) ?: target.startMs,
+            durationMs = patch["duration_ms"]?.toString()?.toLongOrNull()?.coerceAtLeast(250L) ?: target.durationMs,
+            fadeInMs = patch["fade_in_ms"]?.toString()?.toLongOrNull()?.coerceAtLeast(0L) ?: target.fadeInMs,
+            fadeOutMs = patch["fade_out_ms"]?.toString()?.toLongOrNull()?.coerceAtLeast(0L) ?: target.fadeOutMs,
+            bgEnabled = patch["bg_enabled"]?.toString()?.toBooleanStrictOrNull() ?: target.bgEnabled,
+            textColor = runCatching { patch["color"]?.toString()?.trim('"')?.let { android.graphics.Color.parseColor(it).toLong() } }.getOrNull() ?: target.textColor,
+        )
+        mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) updated else it }) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم تحديث المقطع")
+    }
+
+    override fun trimClip(clipId: String, edge: String, newTimeMs: Long): ToolResult {
+        val trimmed = TimelineEngine.trimClip(_project.value, clipId, edge, newTimeMs)
+            ?: return ToolResult(false, "clip_id غير موجود")
+        mutate { p -> p.copy(clips = p.clips.map { if (it.id == clipId) trimmed else it }) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم قص المقطع")
+    }
+
+    override fun splitClip(clipId: String, atMs: Long): ToolResult {
+        val parts = TimelineEngine.splitClip(_project.value, clipId, atMs)
+        if (parts.isEmpty()) return ToolResult(false, "الزمن غير صالح للتقسيم")
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != clipId } + parts) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم تقسيم المقطع", buildJsonObject { putJsonArray("clip_ids") { parts.forEach { add(it.id) } } })
+    }
+
+    override fun deleteClip(clipId: String): ToolResult {
+        if (_project.value.clips.none { it.id == clipId }) return ToolResult(false, "clip_id غير موجود")
+        deleteClipInternal(clipId)
+        return ToolResult(true, "تم حذف المقطع")
+    }
+
+    private fun deleteClipInternal(clipId: String) {
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != clipId }) }
+        if (_selectedClipId.value == clipId) _selectedClipId.value = null
+        preview.setComposition(_project.value, _exportSettings.value)
+    }
+
+    override fun duplicateClip(clipId: String): ToolResult {
+        val clip = _project.value.clips.firstOrNull { it.id == clipId }
+            ?: return ToolResult(false, "clip_id غير موجود")
+        val copy = clip.copy(id = TimelineEngine.uid(), startMs = clip.startMs + clip.durationMs)
+        mutate { p -> p.copy(clips = p.clips + copy) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم تكرار المقطع", buildJsonObject { put("clip_id", copy.id) })
+    }
+
+    override fun clearTimeline(): ToolResult {
+        mutate { p -> p.copy(clips = emptyList()) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم تفريغ التايملاين")
+    }
+
+    override fun setProject(name: String?, aspect: String?, bgColor: String?, fps: Int?): ToolResult {
+        mutate { p ->
+            p.copy(
+                name = name ?: p.name,
+                aspect = aspect?.let { runCatching { AspectRatio.valueOf(it.uppercase()) }.getOrNull() } ?: p.aspect,
+                fps = fps?.coerceIn(24, 60) ?: p.fps,
+                bgColor = runCatching { bgColor?.let { android.graphics.Color.parseColor(it).toLong() } }.getOrNull() ?: p.bgColor,
+            )
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم تحديث إعدادات المشروع")
+    }
+
+    override fun setPlayhead(ms: Long): ToolResult {
+        setPlayheadUi(ms)
+        return ToolResult(true, "تم نقل المؤشر")
+    }
+
+    override fun applyTemplate(templateId: String): ToolResult {
+        applyTemplateUi(templateId)
+        return ToolResult(true, "تم تطبيق القالب $templateId")
+    }
+
+    override fun beatCut(clipId: String, bpm: Int): ToolResult {
+        val base = _project.value.clips.firstOrNull { it.id == clipId }
+            ?: return ToolResult(false, "clip_id غير موجود")
+        val parts = TimelineEngine.beatCut(_project.value, clipId, bpm)
+        if (parts.isEmpty()) return ToolResult(false, "المقطع قصير جداً")
+        mutate { p -> p.copy(clips = p.clips.filter { it.id != base.id } + parts) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        return ToolResult(true, "تم التقطيع الإيقاعي إلى ${parts.size} مقاطع")
+    }
+
+    override fun addKeyframe(clipId: String, tMs: Long, props: Map<String, Float>): ToolResult {
+        if (_project.value.clips.none { it.id == clipId }) return ToolResult(false, "clip_id غير موجود")
+        addKeyframeUi(clipId, tMs, props)
+        return ToolResult(true, "تمت إضافة إطار مفتاحي")
+    }
+
+    class Factory(private val context: Context) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val app = context.applicationContext as MontageApplication
+            return EditorViewModel(app, app.repository, app.secure) as T
+        }
+    }
+}

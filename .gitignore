@@ -2,5 +2,9 @@ node_modules/
 dist/
 android/build/
 android/keystore/*.keystore
+android-app/.gradle/
+android-app/local.properties
+android-app/build/
+android-app/app/build/
 *.log
 .DS_Store
