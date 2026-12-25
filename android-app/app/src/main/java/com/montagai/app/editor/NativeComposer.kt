@@ -6,12 +6,14 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.SpeedParameters
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.Size
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.Contrast
@@ -43,8 +45,6 @@ import kotlin.math.roundToLong
  */
 class NativeComposer(private val context: Context) {
     private val cacheDir = File(context.cacheDir, "montage_composition").apply { mkdirs() }
-    private val gapImage by lazy { File(cacheDir, "gap.png") }
-    private val silentWav by lazy { File(cacheDir, "silence_1s.wav") }
 
     fun outputSize(project: EditorProject, settings: ExportSettings): Size {
         val shortSide = settings.resolution.coerceIn(360, 1080)
@@ -56,8 +56,6 @@ class NativeComposer(private val context: Context) {
     fun build(project: EditorProject, settings: ExportSettings, includeText: Boolean = true): Composition {
         val out = outputSize(project, settings)
         val total = max(1000L, TimelineEngine.durationMs(project))
-        ensureGapImage(project.bgColor.toInt())
-        ensureSilentWav()
 
         val visual = project.clips
             .filter { it.type == ClipType.VIDEO || it.type == ClipType.IMAGE }
@@ -73,40 +71,40 @@ class NativeComposer(private val context: Context) {
             val path = asset?.filePath
             if (path == null || !File(path).exists()) return@forEach
             if (clip.startMs - cursor > 40L) {
-                videoItems += gapItem(clip.startMs - cursor)
+                videoItems += gapItem(clip.startMs - cursor, project.bgColor.toInt())
             }
-            val clipUs = (clip.durationMs * 1000L)
-            val trimmedEndUs = when (clip.type) {
-                ClipType.IMAGE -> clipUs
-                else -> (clip.sourceStartMs + (clip.durationMs * clip.speed).roundToLong()) * 1000L
-            }
-            val startUs = (clip.sourceStartMs * 1000L).coerceAtLeast(0L)
-            val endPositionMs = if (trimmedEndUs > startUs) trimmedEndUs / 1000L else Long.MAX_VALUE
+            val clipUs = clip.durationMs * 1000L
             val mediaItem = MediaItem.Builder()
                 .setUri(Uri.fromFile(File(path)))
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(clip.sourceStartMs.coerceAtLeast(0L))
-                        .setEndPositionMs(endPositionMs)
+                        .apply {
+                            if (clip.type != ClipType.IMAGE) {
+                                val sourceEnd = clip.sourceStartMs + (clip.durationMs * clip.speed).roundToLong()
+                                setEndPositionMs(max(sourceEnd, clip.sourceStartMs + 1L))
+                            }
+                        }
                         .build(),
                 )
                 .build()
             val builder = EditedMediaItem.Builder(mediaItem)
-                .setEffects(Effects(emptyList(), filterEffects(clip)))
-                .setDurationUs(clipUs)
-            if (abs(clip.speed - 1f) > 0.01f) {
+                .setEffects(Effects(clipAudioEffects(clip), clipVideoEffects(clip)))
+            // Only images need an explicit duration; media files carry their own duration.
+            if (clip.type == ClipType.IMAGE) builder.setDurationUs(clipUs)
+            if (abs(clip.speed - 1f) > 0.01f && clip.type != ClipType.IMAGE) {
                 builder.setSpeed(constantSpeed(clip.speed))
             }
-            if (settings.includeAudio.not() && clip.type == ClipType.VIDEO) {
+            if (!settings.includeAudio && clip.type == ClipType.VIDEO) {
                 builder.setRemoveAudio(true)
             }
             videoItems += builder.build()
             cursor = max(cursor, clip.startMs + clip.durationMs)
         }
         if (videoItems.isEmpty()) {
-            videoItems += gapItem(total)
+            videoItems += gapItem(total, project.bgColor.toInt())
         } else if (total - cursor > 40L) {
-            videoItems += gapItem(total - cursor)
+            videoItems += gapItem(total - cursor, project.bgColor.toInt())
         }
 
         val audioItems = mutableListOf<EditedMediaItem>()
@@ -118,19 +116,21 @@ class NativeComposer(private val context: Context) {
             if (clip.startMs - aCursor > 40L) {
                 audioItems += silenceItem(clip.startMs - aCursor)
             }
+            val sourceEnd = clip.sourceStartMs + (clip.durationMs * clip.speed).roundToLong()
             val mediaItem = MediaItem.Builder()
                 .setUri(Uri.fromFile(File(path)))
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(clip.sourceStartMs.coerceAtLeast(0L))
-                        .setEndPositionMs(clip.sourceStartMs + (clip.durationMs * clip.speed).roundToLong())
+                        .setEndPositionMs(max(sourceEnd, clip.sourceStartMs + 1L))
                         .build(),
                 )
                 .build()
-            audioItems += EditedMediaItem.Builder(mediaItem)
+            val builder = EditedMediaItem.Builder(mediaItem)
                 .setRemoveVideo(true)
-                .setDurationUs(clip.durationMs * 1000L)
-                .build()
+                .setEffects(Effects(clipAudioEffects(clip), emptyList()))
+            if (abs(clip.speed - 1f) > 0.01f) builder.setSpeed(constantSpeed(clip.speed))
+            audioItems += builder.build()
             aCursor = max(aCursor, clip.startMs + clip.durationMs)
         }
         if (audioItems.isEmpty()) {
@@ -157,60 +157,66 @@ class NativeComposer(private val context: Context) {
             .build()
     }
 
-    private fun filterEffects(clip: TimelineClip): List<Effect> {
+    private fun clipVideoEffects(clip: TimelineClip): List<Effect> = buildList {
         val f = clip.filter
-        if (f == com.montagai.app.data.FilterPreset.NONE) return emptyList()
-        return buildList {
+        if (f != com.montagai.app.data.FilterPreset.NONE) {
             if (abs(f.brightness) > 0.001f) add(Brightness(f.brightness))
             if (abs(f.contrast - 1f) > 0.001f) add(Contrast(f.contrast))
             if (abs(f.saturation - 1f) > 0.001f) add(SaturationMatrix(f.saturation))
             if (abs(f.warmth) > 0.001f) add(WarmthMatrix(f.warmth))
         }
-    }
-
-    private fun gapItem(durationMs: Long): EditedMediaItem =
-        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(gapImage)))
-            .setDurationUs(durationMs * 1000L)
-            .build()
-
-    private fun silenceItem(durationMs: Long): EditedMediaItem =
-        EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silentWav)))
-            .setRemoveVideo(true)
-            .setDurationUs(durationMs * 1000L)
-            .build()
-
-    private fun ensureGapImage(color: Int) {
-        if (gapImage.exists()) return
-        val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
-        bmp.eraseColor(color)
-        FileOutputStream(gapImage).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        bmp.recycle()
-    }
-
-    /** Generates a 1-second 48kHz mono PCM WAV; Transformer extends it with silence via setDurationUs. */
-    private fun ensureSilentWav() {
-        if (silentWav.exists()) return
-        val sampleRate = 48000
-        val samples = sampleRate
-        val dataSize = samples * 2
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray(Charsets.US_ASCII))
-        header.putInt(36 + dataSize)
-        header.put("WAVE".toByteArray(Charsets.US_ASCII))
-        header.put("fmt ".toByteArray(Charsets.US_ASCII))
-        header.putInt(16)
-        header.putShort(1.toShort())
-        header.putShort(1.toShort())
-        header.putInt(sampleRate)
-        header.putInt(sampleRate * 2)
-        header.putShort(2.toShort())
-        header.putShort(16.toShort())
-        header.put("data".toByteArray(Charsets.US_ASCII))
-        header.putInt(dataSize)
-        FileOutputStream(silentWav).use { out ->
-            out.write(header.array())
-            out.write(ByteArray(dataSize))
+        if (clip.fadeInMs > 0 || clip.fadeOutMs > 0) {
+            add(FadeRgbMatrix(clip.fadeInMs, clip.fadeOutMs, clip.durationMs))
         }
+    }
+
+    private fun clipAudioEffects(clip: TimelineClip): List<AudioProcessor> {
+        if (abs(clip.volume - 1f) < 0.001f && clip.fadeInMs <= 0 && clip.fadeOutMs <= 0) return emptyList()
+        return listOf(VolumeFadeProcessor(clip.volume, clip.fadeInMs, clip.fadeOutMs, clip.durationMs))
+    }
+
+    private fun gapItem(durationMs: Long, color: Int): EditedMediaItem {
+        val file = File(cacheDir, "gap_${color and 0xFFFFFF}.png")
+        if (!file.exists()) {
+            val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            FileOutputStream(file).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        return EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+            .setDurationUs(durationMs * 1000L)
+            .build()
+    }
+
+    private fun silenceItem(durationMs: Long): EditedMediaItem {
+        val ms = durationMs.coerceIn(200L, 600_000L)
+        val file = File(cacheDir, "silence_${ms}ms.wav")
+        if (!file.exists()) {
+            val sampleRate = 48000
+            val samples = (ms * sampleRate / 1000L).toInt()
+            val dataSize = samples * 2
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            header.put("RIFF".toByteArray(Charsets.US_ASCII))
+            header.putInt(36 + dataSize)
+            header.put("WAVE".toByteArray(Charsets.US_ASCII))
+            header.put("fmt ".toByteArray(Charsets.US_ASCII))
+            header.putInt(16)
+            header.putShort(1.toShort())
+            header.putShort(1.toShort())
+            header.putInt(sampleRate)
+            header.putInt(sampleRate * 2)
+            header.putShort(2.toShort())
+            header.putShort(16.toShort())
+            header.put("data".toByteArray(Charsets.US_ASCII))
+            header.putInt(dataSize)
+            FileOutputStream(file).use { out ->
+                out.write(header.array())
+                out.write(ByteArray(dataSize))
+            }
+        }
+        return EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+            .setRemoveVideo(true)
+            .build()
     }
 
     /** Native Canvas text/sticker overlay drawn onto exported frames at exact timestamps. */
@@ -308,6 +314,93 @@ class NativeComposer(private val context: Context) {
             override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = Long.MAX_VALUE
         }, false)
 
+    /** Applies clip volume + audio fade in/out to PCM samples. */
+    private class VolumeFadeProcessor(
+        private val volume: Float,
+        private val fadeInMs: Long,
+        private val fadeOutMs: Long,
+        private val durationMs: Long,
+    ) : BaseAudioProcessor() {
+        private var positionFrames = 0L
+
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+            ) {
+                throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            }
+            return inputAudioFormat
+        }
+
+        override fun isActive(): Boolean = abs(volume - 1f) > 0.001f || fadeInMs > 0 || fadeOutMs > 0
+
+        override fun queueInput(inputBuffer: ByteBuffer) {
+            val bytesPerFrame = inputAudioFormat.bytesPerFrame
+            val frames = inputBuffer.remaining() / bytesPerFrame
+            val out = replaceOutputBuffer(inputBuffer.remaining())
+            if (!isActive() || frames == 0) {
+                out.put(inputBuffer)
+                inputBuffer.clear()
+                out.flip()
+                return
+            }
+            val sampleRate = inputAudioFormat.sampleRate
+            val channels = inputAudioFormat.channelCount
+            val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+            for (i in 0 until frames) {
+                val tMs = (positionFrames + i) * 1000L / sampleRate
+                val gain = volume * fadeGain(tMs)
+                repeat(channels) {
+                    if (isFloat) {
+                        out.putFloat((inputBuffer.float * gain).coerceIn(-1f, 1f))
+                    } else {
+                        val sample = inputBuffer.short.toFloat() * gain
+                        out.putShort(sample.coerceIn(-32768f, 32767f).toInt().toShort())
+                    }
+                }
+            }
+            positionFrames += frames
+            inputBuffer.clear()
+            out.flip()
+        }
+
+        private fun fadeGain(tMs: Long): Float {
+            var g = 1f
+            if (fadeInMs > 0 && tMs < fadeInMs) g *= tMs.coerceAtLeast(0L).toFloat() / fadeInMs
+            if (fadeOutMs > 0 && durationMs - tMs < fadeOutMs) {
+                g *= (durationMs - tMs).coerceAtLeast(0L).toFloat() / fadeOutMs
+            }
+            return g.coerceIn(0f, 1f)
+        }
+
+        override fun onReset() {
+            positionFrames = 0L
+        }
+    }
+
+    /** Fades visual clips to black at the start and end. */
+    private class FadeRgbMatrix(
+        private val fadeInMs: Long,
+        private val fadeOutMs: Long,
+        private val durationMs: Long,
+    ) : RgbMatrix {
+        override fun getMatrix(presentationTimeUs: Long, isHorizontalFlip: Boolean): FloatArray {
+            val tMs = (presentationTimeUs / 1000L).coerceIn(0L, durationMs.coerceAtLeast(1L))
+            var a = 1f
+            if (fadeInMs > 0 && tMs < fadeInMs) a *= tMs.toFloat() / fadeInMs
+            if (fadeOutMs > 0 && durationMs - tMs < fadeOutMs) a *= (durationMs - tMs).toFloat() / fadeOutMs
+            a = a.coerceIn(0f, 1f)
+            return floatArrayOf(
+                a, 0f, 0f, 0f, 0f,
+                0f, a, 0f, 0f, 0f,
+                0f, 0f, a, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        }
+
+        override fun isNoOp(width: Int, height: Int): Boolean = false
+    }
+
     /** Saturation matrix blended with Rec.709 luminance. */
     private class SaturationMatrix(private val amount: Float) : RgbMatrix {
         override fun getMatrix(presentationTimeUs: Long, isHorizontalFlip: Boolean): FloatArray {
@@ -341,5 +434,4 @@ class NativeComposer(private val context: Context) {
 
         override fun isNoOp(width: Int, height: Int): Boolean = abs(amount) < 0.001f
     }
-
 }

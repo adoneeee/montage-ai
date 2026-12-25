@@ -3,7 +3,7 @@
 **مشروع أندرويد أصلي حقيقي** بلغة Kotlin + Jetpack Compose + Media3 + Room، مع مساعد ذكاء اصطناعي ينفّذ أوامر التحرير محلياً عبر Function Calling. لا يوجد WebView ولا HTML داخل التطبيق في الإصدار 2.0.0 فأحدث.
 
 - **المعرّف (مجلد البيانات):** `com.montagai.app`
-- **الإصدار الحالي:** `2.0.0` (versionCode 2) · أندرويد 7.0+ (minSdk 24، targetSdk 36)
+- **الإصدار الحالي:** `2.1.0` (versionCode 3) · أندرويد 7.0+ (minSdk 24، targetSdk 36)
 - **التحميل:** [MontageAI.apk](https://github.com/adoneeee/montage-ai/releases/latest) أو من مجلد Releases في المستودع.
 
 ## المزايا الأساسية
@@ -59,12 +59,13 @@ scripts/release.sh                              رفع إصدار جديد (Comm
 - المستودع: https://github.com/adoneeee/montage-ai (الفرع `main`)
 - الإصدار `v1.0.0`: النسخة الأولى (WebView) مع `MontageAI.apk` + `montage-ai.html`
 - الإصدار `v2.0.0`: **المشروع الأصلي Kotlin/Compose** مع `MontageAI.apk`
+- الإصدار `v2.1.0`: إصلاح المعاينة (فيديو + صوت + فلاتر/صوت/تلاشي فعلي)، دمج شريط الوقت والمسطرة داخل التايملاين، نقل أزرار الإضافة داخل اللوحة، وإضافة تبويب التأثيرات والمصغّرات وسحب المقاطع
 - **قاعدة العمل:** كل تعديل يُرفع إلى GitHub، وكل إصدار جديد يُنشر الـ APK الموقّع في Releases.
 
 لإصدار تحديث محلياً:
 
 ```bash
-./scripts/release.sh 2.0.1 "وصف التحديث"
+./scripts/release.sh 2.1.1 "وصف التحديث"
 ```
 
 أو ارفع Tag يبدأ بـ `v` (مثل `v2.0.1`) ويتولى `.github/workflows/release.yml` البناء والنشر تلقائياً. سر التوقيع `KEYSTORE_BASE64` محفوظ مسبقاً في Actions ويطابق بصمة `v1.0.0`، لذا التحديث من `v1.0.0` إلى `v2.0.0` يتم فوق التثبيت الحالي دون فقدان المعرّف.

@@ -1,6 +1,7 @@
 package com.montagai.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -92,6 +93,17 @@ fun GhostAction(
         modifier = modifier.height(48.dp),
         shape = RoundedCornerShape(12.dp),
     ) { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+/** Compact inline add button used inside panels instead of a large top banner. */
+@Composable
+fun SmallAddAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.height(32.dp),
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+    ) { Text(text, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
 }
 
 @Composable

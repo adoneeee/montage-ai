@@ -34,9 +34,6 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
@@ -74,19 +71,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.montagai.app.EditorViewModel
 import com.montagai.app.data.AspectRatio
 import com.montagai.app.data.ClipType
+import com.montagai.app.data.FilterPreset
 import com.montagai.app.data.MediaAsset
 import com.montagai.app.data.TextPreset
+import com.montagai.app.data.TimelineClip
 import com.montagai.app.editor.ExportState
 import com.montagai.app.editor.TimelineEngine
+import com.montagai.app.ui.theme.Ink600
 import com.montagai.app.ui.theme.Ink700
 import com.montagai.app.ui.theme.Ink800
+import com.montagai.app.ui.theme.Rose400
 import com.montagai.app.ui.theme.Violet400
-import com.montagai.app.ui.theme.Violet500
 import java.io.File
 import kotlin.math.roundToLong
 
@@ -98,11 +99,13 @@ fun EditorScreen(
     onOpenSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val project by vm.project.collectAsState()
     val selected by vm.selectedClip.collectAsState()
     val selectedId by vm.selectedClipId.collectAsState()
     val playing by vm.preview.playing.collectAsState()
     val position by vm.preview.positionMs.collectAsState()
+    val previewError by vm.preview.error.collectAsState()
     val chat by vm.chat.collectAsState()
     val aiBusy by vm.aiBusy.collectAsState()
     val aiStatus by vm.aiStatus.collectAsState()
@@ -113,10 +116,15 @@ fun EditorScreen(
 
     var tab by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(80f) }
-    var showExport by remember { mutableStateOf(false) }
     var showInspector by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
 
-    LaunchedEffect(project.clips, project.aspect, project.bgColor, exportSettings.resolution, exportSettings.fps) {
+    val out = remember(project.aspect, exportSettings.resolution) {
+        vm.preview.outputSize(project, exportSettings)
+    }
+
+    LaunchedEffect(project.clips, project.aspect, project.bgColor, project.media, exportSettings.resolution, exportSettings.fps) {
         vm.preview.setComposition(project, exportSettings)
     }
 
@@ -124,7 +132,12 @@ fun EditorScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Text(project.name, maxLines = 1, fontWeight = FontWeight.Bold)
+                    Text(
+                        project.name,
+                        maxLines = 1,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { renameText = project.name; showRename = true },
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
@@ -132,14 +145,14 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { vm.undo() }, enabled = canUndo, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { vm.undo() }, enabled = canUndo, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "تراجع")
                     }
-                    IconButton(onClick = { vm.redo() }, enabled = true, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { vm.redo() }, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "إعادة")
                     }
-                    IconButton(onClick = { showExport = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.FileUpload, contentDescription = "تصدير الفيديو", tint = Violet400)
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Outlined.Settings, contentDescription = "الإعدادات")
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Ink800),
@@ -148,21 +161,20 @@ fun EditorScreen(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            // Native WYSIWYG preview
+            // WYSIWYG native preview (no HTML, no WebView)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .height(260.dp)
+                    .height(156.dp)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
-                val ratio = project.aspect.width.toFloat() / project.aspect.height
+                val ratio = out.width.toFloat() / out.height
                 Box(
                     modifier = Modifier
-                        .height(248.dp)
+                        .height(146.dp)
                         .aspectRatio(ratio)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF050507)),
                 ) {
                     AndroidView(
@@ -171,12 +183,12 @@ fun EditorScreen(
                             SurfaceView(ctx).apply {
                                 holder.addCallback(object : SurfaceHolder.Callback {
                                     override fun surfaceCreated(holder: SurfaceHolder) {
-                                        holder.setFixedSize(project.aspect.width / 2, project.aspect.height / 2)
-                                        vm.preview.attachSurface(holder.surface, project.aspect.width / 2, project.aspect.height / 2)
+                                        holder.setFixedSize(out.width, out.height)
+                                        vm.preview.attachSurface(holder.surface, out.width, out.height)
                                     }
 
                                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                        vm.preview.attachSurface(holder.surface, width, height)
+                                        vm.preview.attachSurface(holder.surface, out.width, out.height)
                                     }
 
                                     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -189,168 +201,152 @@ fun EditorScreen(
                 }
             }
 
-            // Transport
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.preview.playPause() }, modifier = Modifier.size(48.dp)) {
-                    Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (playing) "إيقاف" else "تشغيل", tint = Violet400)
-                }
-                Text(formatTime(position), style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = position.toFloat().coerceAtMost(TimelineEngine.durationMs(project).toFloat().coerceAtLeast(1f)),
-                    onValueChange = { vm.setPlayheadUi(it.roundToLong()) },
-                    valueRange = 0f..TimelineEngine.durationMs(project).toFloat().coerceAtLeast(1f),
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
-                Text(formatTime(TimelineEngine.durationMs(project)), style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = { zoom = (zoom + 20f).coerceAtMost(200f) }) { Text("+") }
-                TextButton(onClick = { zoom = (zoom - 20f).coerceAtLeast(40f) }) { Text("−") }
-            }
-
-            // Tabs
-            val tabs = listOf("وسائط", "نصوص", "قوالب", "المساعد", "تصدير")
-            TabRow(selectedTabIndex = tab, containerColor = Ink800, contentColor = Violet400) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(selected = tab == index, onClick = { tab = index; showInspector = false }, text = { Text(title) })
-                }
-            }
-
-            // Tab content
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (tab) {
-                    0 -> MediaTab(project, onPickMedia, onAddMedia = { vm.addMediaToTimeline(it) })
-                    1 -> TextTab(
-                        onAddText = { text, preset -> vm.addText(text, preset) },
-                        onAddSticker = { vm.addStickerUi(it) },
-                    )
-                    2 -> TemplatesTab(
-                        currentAspect = project.aspect,
-                        onAspect = { vm.updateProjectSettings { p -> p.copy(aspect = it) } },
-                        onTemplate = { vm.applyTemplateUi(it) },
-                    )
-                    3 -> AiChatPanel(
-                        messages = chat,
-                        busy = aiBusy,
-                        status = aiStatus,
-                        apiKeyConfigured = aiSettings.apiKey.isNotBlank() || aiSettings.provider == com.montagai.app.data.AiProvider.OLLAMA,
-                        onSend = { vm.sendAiMessage(it) },
-                        onClear = { vm.clearChat() },
-                        onSettings = onOpenSettings,
-                    )
-                    4 -> ExportTab(
-                        exportSettings = exportSettings,
-                        exportState = exportState,
-                        onUpdate = { vm.updateExportSettings { it } },
-                        onExport = { vm.startExport() },
-                        onCancel = { vm.cancelExport() },
-                    )
-                }
-
-                val sel = selected
-                if (showInspector && sel != null) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color(0xCC08080C))
-                            .clickable { showInspector = false },
-                    )
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(380.dp)
-                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                            .background(Ink800),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("التفاصيل", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { showInspector = false }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Outlined.Close, contentDescription = "إغلاق")
-                            }
-                        }
-                        LazyColumn(Modifier.weight(1f)) {
-                            item {
-                                InspectorPanel(
-                                    clip = sel,
-                                    playheadMs = position,
-                                    onUpdate = { patch -> vm.updateClip(sel.id) { patch } },
-                                    onSplit = { vm.splitAtPlayhead(sel.id, position) },
-                                    onDuplicate = { vm.duplicateClipUi(sel.id) },
-                                    onDelete = { vm.deleteClipUi(sel.id); showInspector = false },
-                                    onAddKeyframe = { props -> vm.addKeyframeUi(sel.id, position - sel.startMs, props) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Timeline
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .height(252.dp)
-                    .background(Ink800)
-                    .border(0.5.dp, Color(0xFF2E3142)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("التايملاين", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                    if (selectedId != null) {
-                        TextButton(onClick = { showInspector = true }) { Text("تعديل المقطع") }
-                    }
-                }
+            // Time ruler + transport + tracks: all glued together in one timeline widget
+            Box(Modifier.fillMaxWidth().height(202.dp)) {
                 TimelineView(
                     project = project,
                     playheadMs = position,
+                    playing = playing,
                     selectedClipId = selectedId,
                     pxPerSec = zoom,
+                    previewError = previewError,
+                    onPlayPause = { vm.preview.playPause() },
                     onSeek = { vm.setPlayheadUi(it) },
                     onSelect = { vm.selectClip(it); showInspector = true },
                     onTrim = { id, edge, newTime -> vm.updateClip(id) { TimelineEngine.trimClip(project, id, edge, newTime) ?: it } },
+                    onMove = { id, newStart -> vm.updateClip(id) { it.copy(startMs = newStart.coerceAtLeast(0L)) } },
+                    onZoom = { zoom = it },
+                    onSplit = { vm.splitAtPlayhead(selectedId, position) },
+                    onDuplicate = { selectedId?.let { vm.duplicateClipUi(it) } },
+                    onDelete = { selectedId?.let { vm.deleteClipUi(it); showInspector = false } },
+                    onEdit = { showInspector = true },
                 )
+            }
+
+            // Bottom workspace: tabs and all add/edit controls live INSIDE the panel
+            Column(Modifier.weight(1f).fillMaxWidth().background(Ink800)) {
+                val tabs = listOf("وسائط", "نصوص", "تأثيرات", "قوالب", "مساعد", "تصدير")
+                TabRow(selectedTabIndex = tab, containerColor = Ink800, contentColor = Violet400) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(selected = tab == index, onClick = { tab = index; showInspector = false }, text = { Text(title, fontSize = 12.sp) })
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
+                        0 -> MediaTab(
+                            project = project,
+                            onPick = onPickMedia,
+                            onAddMedia = { vm.addMediaToTimeline(it) },
+                            onAddAll = { vm.addAllMediaToTimeline() },
+                        )
+                        1 -> TextTab(
+                            onAddText = { text, preset -> vm.addText(text, preset) },
+                            onAddSticker = { vm.addStickerUi(it) },
+                        )
+                        2 -> EffectsTab(
+                            selected = selected,
+                            onUpdate = { patch -> selected?.let { c -> vm.updateClip(c.id) { patch(c) } } },
+                            onApplyAll = { vm.applyFilterToAll(it) },
+                        )
+                        3 -> TemplatesTab(
+                            currentAspect = project.aspect,
+                            onAspect = { vm.updateProjectSettings { p -> p.copy(aspect = it) } },
+                            onTemplate = { vm.applyTemplateUi(it) },
+                        )
+                        4 -> AiChatPanel(
+                            messages = chat,
+                            busy = aiBusy,
+                            status = aiStatus,
+                            apiKeyConfigured = aiSettings.apiKey.isNotBlank() || aiSettings.provider == com.montagai.app.data.AiProvider.OLLAMA,
+                            onSend = { vm.sendAiMessage(it) },
+                            onClear = { vm.clearChat() },
+                            onSettings = onOpenSettings,
+                        )
+                        5 -> ExportTab(
+                            exportSettings = exportSettings,
+                            exportState = exportState,
+                            onUpdate = { vm.updateExportSettings { it } },
+                            onExport = { vm.startExport() },
+                            onCancel = { vm.cancelExport() },
+                        )
+                    }
+
+                    val sel = selected
+                    if (showInspector && sel != null) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color(0xCC08080C))
+                                .clickable { showInspector = false },
+                        )
+                        Column(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(360.dp)
+                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                                .background(Ink800),
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("تفاصيل المقطع", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { showInspector = false }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "إغلاق")
+                                }
+                            }
+                            LazyColumn(Modifier.weight(1f)) {
+                                item {
+                                    InspectorPanel(
+                                        clip = sel,
+                                        playheadMs = position,
+                                        onUpdate = { patch -> vm.updateClip(sel.id) { patch } },
+                                        onSplit = { vm.splitAtPlayhead(sel.id, position) },
+                                        onDuplicate = { vm.duplicateClipUi(sel.id) },
+                                        onDelete = { vm.deleteClipUi(sel.id); showInspector = false },
+                                        onAddKeyframe = { props -> vm.addKeyframeUi(sel.id, position - sel.startMs, props) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    if (showExport) {
+    if (showRename) {
         AlertDialog(
-            onDismissRequest = { if (!exportState.running) showExport = false },
-            title = { Text("تصدير الفيديو") },
+            onDismissRequest = { showRename = false },
+            title = { Text("اسم المشروع") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("يُصدَّر المشروع محلياً بصيغة MP4 (H.264/AAC) ويُحفظ في التنزيلات/Montage AI.")
-                    Text("الدقة: ${exportSettings.resolution}p · ${exportSettings.fps} fps · ${project.aspect.label}")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(360, 720, 1080).forEach { res ->
-                            FilterChip(label = { Text("$res p") }, selected = exportSettings.resolution == res, onClick = { vm.updateExportSettings { it.copy(resolution = res) } })
-                        }
-                    }
-                    if (exportState.running) {
-                        LinearProgressIndicator(progress = { exportState.progress / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text(exportState.message)
-                    }
-                    exportState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
+                OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("اكتب الاسم") }, singleLine = true)
             },
             confirmButton = {
-                PrimaryAction("ابدأ التصدير", { vm.startExport(); showExport = false }, enabled = !exportState.running)
+                PrimaryAction("حفظ", { vm.renameProject(renameText); showRename = false })
             },
-            dismissButton = {
-                TextButton(onClick = { if (exportState.running) vm.cancelExport(); showExport = false }) { Text(if (exportState.running) "إلغاء" else "إغلاق") }
-            },
+            dismissButton = { TextButton(onClick = { showRename = false }) { Text("إلغاء") } },
         )
     }
 }
 
 @Composable
-private fun MediaTab(project: com.montagai.app.data.EditorProject, onPick: () -> Unit, onAddMedia: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+private fun MediaTab(
+    project: com.montagai.app.data.EditorProject,
+    onPick: () -> Unit,
+    onAddMedia: (String) -> Unit,
+    onAddAll: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PrimaryAction("+ استيراد فيديو / صور / صوت", onPick, Modifier.weight(1f))
+            Text("مكتبة الوسائط (${project.media.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onAddAll, enabled = project.media.isNotEmpty()) { Text("الكل +", fontSize = 12.sp) }
+            SmallAddAction("+ استيراد", onPick)
         }
-        Spacer(Modifier.height(8.dp))
-        Text("اضغط على أي عنصر لإضافته للتايملاين", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(8.dp))
-        LazyVerticalGrid(columns = GridCells.Adaptive(112.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(4.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             items(project.media, key = { it.id }) { asset ->
                 MediaTile(asset, onClick = { onAddMedia(asset.id) })
             }
@@ -365,8 +361,8 @@ private fun MediaTile(asset: MediaAsset, onClick: () -> Unit) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(84.dp)
-                    .background(Ink800),
+                    .height(72.dp)
+                    .background(Ink600),
                 contentAlignment = Alignment.Center,
             ) {
                 when (asset.type) {
@@ -380,7 +376,7 @@ private fun MediaTile(asset: MediaAsset, onClick: () -> Unit) {
                     else -> VideoThumb(asset.filePath, asset.name)
                 }
             }
-            Text(asset.name, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp))
+            Text(asset.name, maxLines = 1, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(5.dp))
         }
     }
 }
@@ -406,32 +402,71 @@ private fun VideoThumb(path: String, name: String) {
 @Composable
 private fun TextTab(onAddText: (String, TextPreset) -> Unit, onAddSticker: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("اكتب النص أو الترجمة...") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("اكتب النص أو الترجمة...") }, modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 2)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(TextPreset.entries) { p ->
                 SecondaryAction(p.label, { onAddText(text.ifBlank { p.label }, p) })
             }
         }
-        Text("ملصقات", style = MaterialTheme.typography.titleSmall)
+        Text("ملصقات سريعة", style = MaterialTheme.typography.titleSmall)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("✨", "🔥", "❤️", "🎬", "⭐", "🎉", "🚀", "💡", "👏", "💯")) { emoji ->
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Ink700)
                         .clickable { onAddSticker(emoji) },
                     contentAlignment = Alignment.Center,
-                ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
+                ) { Text(emoji, style = MaterialTheme.typography.titleMedium) }
             }
         }
     }
 }
 
 @Composable
+private fun EffectsTab(
+    selected: TimelineClip?,
+    onUpdate: ((TimelineClip) -> TimelineClip) -> Unit,
+    onApplyAll: (FilterPreset) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (selected == null) {
+            Text("اختر مقطعاً من التايملاين لتعديل الفلاتر والسرعة والصوت، أو طبّق فلتراً على المشروع كاملاً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text("المقطع المحدد: ${selected.type.name} · ${formatTime(selected.durationMs)}", style = MaterialTheme.typography.titleSmall)
+        }
+        Text("فلاتر سريعة", style = MaterialTheme.typography.labelMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(FilterPreset.entries) { f ->
+                FilterChip(selected = selected?.filter == f, onClick = {
+                    if (selected != null) onUpdate { it.copy(filter = f) } else onApplyAll(f)
+                }, label = { Text(f.label, fontSize = 11.sp) })
+            }
+        }
+        if (selected != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostAction("تطبيق على الكل", { onApplyAll(selected.filter) }, Modifier.weight(1f))
+                GhostAction("كتم / إرجاع الصوت", { onUpdate { it.copy(volume = if (it.volume > 0.01f) 0f else 1f) } }, Modifier.weight(1f))
+            }
+            EffectSlider("السرعة", selected.speed, 0.25f, 3f) { onUpdate { c -> c.copy(speed = it.coerceAtLeast(0.25f)) } }
+            EffectSlider("مستوى الصوت", selected.volume, 0f, 2f) { onUpdate { c -> c.copy(volume = it) } }
+            EffectSlider("تلاشي الدخول (ث)", selected.fadeInMs / 1000f, 0f, 3f) { onUpdate { c -> c.copy(fadeInMs = (it * 1000).roundToLong()) } }
+            EffectSlider("تلاشي الخروج (ث)", selected.fadeOutMs / 1000f, 0f, 3f) { onUpdate { c -> c.copy(fadeOutMs = (it * 1000).roundToLong()) } }
+        }
+    }
+}
+
+@Composable
+private fun EffectSlider(label: String, value: Float, from: Float, to: Float, onChange: (Float) -> Unit) {
+    Text("$label: ${"%.2f".format(value)}", style = MaterialTheme.typography.bodySmall)
+    Slider(value = value.coerceIn(from, to), onValueChange = onChange, valueRange = from..to)
+}
+
+@Composable
 private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> Unit, onTemplate: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SectionTitle("نسبة العرض") }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -452,17 +487,17 @@ private fun TemplatesTab(currentAspect: AspectRatio, onAspect: (AspectRatio) -> 
                 "youtube" to "يوتيوب 16:9 ▶️",
                 "square" to "مربع 1:1 ⬜",
             )
-            Box(Modifier.height(260.dp)) {
-                LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(templates) { (id, label) ->
-                    SurfaceCard(modifier = Modifier.clickable { onTemplate(id) }, color = Ink700) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, tint = Violet400)
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, style = MaterialTheme.typography.bodySmall)
+            Box(Modifier.height(200.dp)) {
+                LazyVerticalGrid(columns = GridCells.Adaptive(140.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(templates) { (id, label) ->
+                        SurfaceCard(modifier = Modifier.clickable { onTemplate(id) }, color = Ink700) {
+                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, tint = Violet400)
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
-                }
                 }
             }
         }
@@ -477,15 +512,13 @@ private fun ExportTab(
     onExport: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("إعدادات التصدير المحلي", style = MaterialTheme.typography.titleMedium)
-        Text("الدقة", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("التصدير المحلي إلى MP4 (H.264/AAC)", style = MaterialTheme.typography.titleMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf(360, 720, 1080)) { res ->
                 FilterChip(selected = exportSettings.resolution == res, onClick = { onUpdate(exportSettings.copy(resolution = res)) }, label = { Text("$res p") })
             }
         }
-        Text("معدل الإطارات", style = MaterialTheme.typography.bodySmall)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf(24, 30, 60)) { fps ->
                 FilterChip(selected = exportSettings.fps == fps, onClick = { onUpdate(exportSettings.copy(fps = fps)) }, label = { Text("$fps fps") })
@@ -503,9 +536,9 @@ private fun ExportTab(
             Text(exportState.message)
             GhostAction("إلغاء التصدير", onCancel, Modifier.fillMaxWidth())
         } else {
-            PrimaryAction("تصدير MP4 وحفظه في التنزيلات", onExport, Modifier.fillMaxWidth())
+            PrimaryAction("تصدير وحفظ في التنزيلات", onExport, Modifier.fillMaxWidth())
         }
-        exportState.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Text("يتم التصدير عبر Media3 Transformer الأصلي على جهازك دون أي رفع للملفات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        exportState.error?.let { Text(it, color = Rose400, style = MaterialTheme.typography.bodySmall) }
+        Text("يتم التصدير على جهازك بالكامل عبر Media3 Transformer دون رفع الملفات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -261,6 +261,34 @@ class EditorViewModel(
         preview.setComposition(_project.value, _exportSettings.value)
     }
 
+    fun renameProject(name: String) {
+        val clean = name.trim().takeIf { it.isNotBlank() } ?: return
+        updateProjectSettings { it.copy(name = clean) }
+        notify("تم تغيير اسم المشروع")
+    }
+
+    fun applyFilterToAll(filter: FilterPreset) {
+        mutate { p -> p.copy(clips = p.clips.map { it.copy(filter = filter) }) }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("تم تطبيق الفلتر على كل المقاطع")
+    }
+
+    fun addAllMediaToTimeline() {
+        val assets = _project.value.media
+        if (assets.isEmpty()) return
+        mutate { p ->
+            var cur = p
+            assets.forEach { asset ->
+                TimelineEngine.clipFromMedia(cur, asset)?.let { c ->
+                    cur = cur.copy(clips = cur.clips + TimelineEngine.addClip(cur, c))
+                }
+            }
+            cur
+        }
+        preview.setComposition(_project.value, _exportSettings.value)
+        notify("أُضيفت ${assets.size} وسائط إلى التايملاين")
+    }
+
     fun updateExportSettings(patch: (ExportSettings) -> ExportSettings) {
         _exportSettings.update(patch)
         val s = _exportSettings.value
