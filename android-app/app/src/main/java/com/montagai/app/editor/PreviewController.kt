@@ -94,9 +94,35 @@ class PreviewController(private val context: Context) {
     /** The Surface is owned by SurfaceView; only the player binding is managed here. */
     fun attachSurface(surface: Surface, width: Int, height: Int) {
         val size = Size(width.coerceAtLeast(2), height.coerceAtLeast(2))
+        val changed = this.surface !== surface || surfaceSize != size
         this.surface = surface
         this.surfaceSize = size
+        // The output size handed to CompositionPlayer must always equal the Surface's own buffer
+        // size. Rendering at the view's size (instead of a fixed composition size) keeps the two
+        // in sync no matter when the surface is created, resized or recreated.
         runCatching { player.setVideoSurface(surface, size) }
+        if (changed) redrawIfPaused()
+    }
+
+    /**
+     * A video pipeline only draws when it has a frame to draw. A paused player that receives a new
+     * Surface (coming back from the background, reopening the editor, a layout resize) would stay
+     * black until playback resumes, so ask it for one frame at the current position.
+     */
+    private fun redrawIfPaused() {
+        val p = player
+        if (!prepared) return
+        if (runCatching { p.isPlaying }.getOrDefault(false)) return
+        val pos = _positionMs.value.coerceIn(0L, max(0L, durationMs))
+        // Seeking exactly to the end can leave the last frame undrawn; stop a hair before it.
+        val target = if (durationMs > 250L && pos >= durationMs - 60L) durationMs - 120L else pos
+        // Let the new surface info reach the playback thread first, otherwise the frame produced by
+        // the seek can be dropped because the pipeline has no output surface yet.
+        handler.postDelayed({
+            if (player === p && prepared && !runCatching { p.isPlaying }.getOrDefault(false)) {
+                runCatching { p.seekTo(target) }
+            }
+        }, 80L)
     }
 
     /**
@@ -154,6 +180,9 @@ class PreviewController(private val context: Context) {
         }
         _positionMs.value = pos
         _playing.value = wasPlaying && prepared
+        // Even with a surface already attached, a paused fresh player sometimes waits for its
+        // first play() before drawing anything; nudge it to draw the frame at the current position.
+        if (prepared) redrawIfPaused()
     }
 
     fun retry(project: EditorProject, settings: ExportSettings) {
@@ -208,8 +237,23 @@ class PreviewController(private val context: Context) {
         return "${error.errorCodeName}: $detail"
     }
 
-    private fun signatureOf(project: EditorProject, settings: ExportSettings): String =
-        project.copy(playheadMs = 0L).toString() + "|" + settings.toString()
+    /**
+     * Only the fields that change what the preview renders take part in the signature. Saving a
+     * project bumps `updatedAt`, renaming it changes `name`, typing an export file name changes
+     * `settings.fileName` — none of those should tear down and rebuild the player.
+     */
+    private fun signatureOf(project: EditorProject, settings: ExportSettings): String = buildString {
+        append(project.aspect).append('|').append(project.fps).append('|').append(project.bgColor)
+        append('|').append(settings.resolution).append('|').append(settings.includeAudio)
+        append("|media:")
+        project.media.forEach {
+            append(it.id).append(':').append(it.filePath).append(':').append(it.width).append('x')
+                .append(it.height).append(':').append(it.durationMs).append(':').append(it.hasAudio)
+                .append(';')
+        }
+        append("|clips:")
+        project.clips.forEach { append(it.toString()).append(';') }
+    }
 
     companion object {
         private const val TAG = "MontagePreview"

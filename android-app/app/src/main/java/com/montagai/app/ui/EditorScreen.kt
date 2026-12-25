@@ -57,7 +57,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,7 +120,7 @@ fun EditorScreen(
     var showRename by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
 
-    val out = remember(project.aspect, exportSettings.resolution) {
+    val out = remember(project.aspect, exportSettings.resolution, project.media) {
         vm.preview.outputSize(project, exportSettings)
     }
     val totalMs = remember(project.clips) { TimelineEngine.durationMs(project).coerceAtLeast(1000L) }
@@ -177,30 +176,35 @@ fun EditorScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF050507)),
                 ) {
-                    // Recreate the SurfaceView when the output size changes so its buffer matches the composition.
-                    key(out.width, out.height) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                SurfaceView(ctx).apply {
-                                    holder.addCallback(object : SurfaceHolder.Callback {
-                                        override fun surfaceCreated(holder: SurfaceHolder) {
-                                            holder.setFixedSize(out.width, out.height)
-                                            vm.preview.attachSurface(holder.surface, out.width, out.height)
-                                        }
+                    // The player renders straight into the SurfaceView at the view's own size.
+                    // Do NOT call holder.setFixedSize(): a fixed buffer that ends up smaller than
+                    // the requested output size crops the picture to its top-left corner, and the
+                    // buffer size can be stale when the view is recreated (reopening a project,
+                    // returning from the background). Letting SurfaceView size its own buffer and
+                    // reporting that exact size to the player keeps the preview whole at any size.
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply {
+                                holder.addCallback(object : SurfaceHolder.Callback {
+                                    override fun surfaceCreated(holder: SurfaceHolder) {
+                                        val frame = holder.surfaceFrame
+                                        val w = frame.width().takeIf { it > 0 } ?: width
+                                        val h = frame.height().takeIf { it > 0 } ?: height
+                                        vm.preview.attachSurface(holder.surface, w, h)
+                                    }
 
-                                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                            vm.preview.attachSurface(holder.surface, out.width, out.height)
-                                        }
+                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                        vm.preview.attachSurface(holder.surface, width, height)
+                                    }
 
-                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                            vm.preview.detachSurface(holder.surface)
-                                        }
-                                    })
-                                }
-                            },
-                        )
-                    }
+                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                        vm.preview.detachSurface(holder.surface)
+                                    }
+                                })
+                            }
+                        },
+                    )
                 }
                 previewError?.let { err ->
                     GlassSurface(
